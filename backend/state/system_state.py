@@ -15,10 +15,13 @@ class SystemState:
 
     async def update(self, partial_data: dict):
         async with self._lock:
-            for key, value in partial_data.items():
-                if hasattr(self, key) and key != "_lock":
-                    setattr(self, key, value)
-            self.timestamp = datetime.now(timezone.utc).isoformat()
+            self.update_sync(partial_data)
+
+    def update_sync(self, partial_data: dict):
+        for key, value in partial_data.items():
+            if hasattr(self, key) and key != "_lock":
+                setattr(self, key, value)
+        self.timestamp = datetime.now(timezone.utc).isoformat()
 
     def to_dict(self):
         # We don't acquire lock here to allow fast non-blocking reads.

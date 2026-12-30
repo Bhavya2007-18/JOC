@@ -34,45 +34,45 @@ export const systemApi = {
   getStats: () => api.get('/system/stats'),
   getProcesses: (limit = 10) => api.get(`/system/processes?limit=${limit}`),
   analyze: () => api.get('/analyze'),
-fix: (action, target, pid) => {
-  const payload = { action };
+  fix: (action, target, pid, dryRun = false) => {
+    const payload = { action, dry_run: dryRun };
 
-  if (action === 'kill_process') {
-    payload.pid = pid;
-  } else {
-    payload.target = target;
-    if (pid !== undefined) {
-      payload.pid = pid;
+    if (action === 'kill_process') {
+      if (pid !== undefined && pid !== null) payload.pid = pid;
+      if (target) payload.target = target;
+    } else {
+      payload.target = target;
+      if (pid !== undefined && pid !== null) {
+        payload.pid = pid;
+      }
     }
-  }
 
-  return api.post('/fix', payload);
-},
-
-safeAnalyze: () => wrapRequest(() => api.get('/analyze')),
-getActionHistory: () => api.get('/action/history'),
-revertAction: (actionId) =>
-  api.post('/action/revert', { action_id: actionId }),
-getTimeline: (limit = 50) => api.get(`/system/timeline?limit=${limit}`),
-rollbackAction: (rollbackId) => api.post('/action/rollback_intercept', { rollback_id: rollbackId }),
-setMode: (mode) => api.post('/system/mode', { mode }),
-getMode: () => api.get('/system/mode'),
-getThermalState: async () => {
-  try {
-    return await api.get('/api/thermal/state');
-  } catch (_) {
-    const full = await api.get('/intelligence/full');
-    return { data: full.data?.thermal || null };
-  }
-},
-getThermalPrediction: async () => {
-  try {
-    return await api.get('/api/thermal/prediction');
-  } catch (_) {
-    const full = await api.get('/intelligence/full');
-    return { data: full.data?.thermal_prediction || null };
-  }
-},
+    return api.post('/fix', payload);
+  },
+  safeAnalyze: () => wrapRequest(() => api.get('/analyze')),
+  getActionHistory: () => api.get('/action/history'),
+  revertAction: (actionId) =>
+    api.post('/action/revert', { action_id: actionId }),
+  getTimeline: (limit = 50) => api.get(`/system/timeline?limit=${limit}`),
+  rollbackAction: (rollbackId) => api.post('/action/rollback_intercept', { rollback_id: rollbackId }),
+  setMode: (mode) => api.post('/system/mode', { mode }),
+  getMode: () => api.get('/system/mode'),
+  getThermalState: async () => {
+    try {
+      return await api.get('/api/thermal/state');
+    } catch (_) {
+      const full = await api.get('/intelligence/full');
+      return { data: full.data?.thermal || null };
+    }
+  },
+  getThermalPrediction: async () => {
+    try {
+      return await api.get('/api/thermal/prediction');
+    } catch (_) {
+      const full = await api.get('/intelligence/full');
+      return { data: full.data?.thermal_prediction || null };
+    }
+  },
 };
 
 export const intelligenceApi = {
@@ -93,7 +93,7 @@ export const intelligenceApi = {
 export const optimizerApi = {
   boost: (payload) => api.post('/optimize/boost', payload),
   cleanup: (payload) => api.post('/optimize/cleanup', payload),
-  getSuggestions: (cpuThreshold = 30, maxProcesses = 10) => 
+  getSuggestions: (cpuThreshold = 30, maxProcesses = 10) =>
     api.get(`/optimize/suggestions?cpu_threshold=${cpuThreshold}&max_processes=${maxProcesses}`),
   processAction: {
     kill: (pid, dryRun = false) => api.post('/process/kill', { pid, dry_run: dryRun }),
@@ -101,7 +101,8 @@ export const optimizerApi = {
     suspend: (pid, dryRun = false) => api.post('/process/suspend', { pid, dry_run: dryRun }),
     resume: (pid, dryRun = false) => api.post('/process/resume', { pid, dry_run: dryRun }),
   },
-  executeTweak: (tweakName, { dryRun = false, confirmHighRisk = false } = {}) => 
+  listTweaks: () => api.get('/tweak/list'),
+  executeTweak: (tweakName, { dryRun = false, confirmHighRisk = false } = {}) =>
     api.post('/tweak/execute', { tweak_name: tweakName, dry_run: dryRun, confirm_high_risk: confirmHighRisk }),
   suggestTweak: () => api.get('/tweak/suggest'),
   revertAction: (actionId) => api.post('/action/revert', { action_id: actionId }),
@@ -124,12 +125,15 @@ export const storageApi = {
 };
 
 export const autonomyApi = {
-  getAuditHistory: () => api.get('/api/autonomy/audit/history'),
-  enable: () => api.post('/api/autonomy/enable'),
-  disable: () => api.post('/api/autonomy/disable'),
+  getStatus: () => api.get('/autonomy/status'),
+  getAuditHistory: (limit = 100) => api.get(`/autonomy/audit/history?limit=${limit}`),
+  enable: () => api.post('/autonomy/enable'),
+  disable: () => api.post('/autonomy/disable'),
+  toggle: (enabled) => api.post('/autonomy/toggle', { enabled }),
 };
 
-export const securityApi = {
+export const securityApi = {
+  analyze: () => api.get('/security/analyze'),
   startMonitor: () => api.post('/security/monitor/start'),
   stopMonitor: () => api.post('/security/monitor/stop'),
   setInterval: (interval) => api.post('/security/monitor/set-interval', { interval }),
@@ -143,7 +147,7 @@ export const reportApi = {
   getSessionReport: () => api.get('/report/'),
   exportReport: () => {
     window.open('http://localhost:8000/report/export', '_blank');
-  }
+  },
 };
 
 export default api;

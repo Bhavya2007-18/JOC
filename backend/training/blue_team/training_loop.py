@@ -149,6 +149,10 @@ def run_training_battle(n_episodes: int = 100, strategy: str = "random") -> Trai
         
         all_results.append({"episode": ep, "scenario": scenario_name, "steps": ep_results})
     
+    try:
+        memory.save()
+    except Exception:
+        pass
     memory_after = memory.size()
     return TrainingReport.from_results(all_results, memory_before, memory_after)
 

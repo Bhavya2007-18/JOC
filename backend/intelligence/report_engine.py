@@ -12,10 +12,11 @@ class ReportEngine:
         """
         Creates a comprehensive JSON summary of the current session's intelligence context.
         """
-        latest_intel = self.monitor.get_latest_intelligence()
+        monitor = self.monitor or MonitorLoop.get_instance()
+        latest_intel = (getattr(monitor, "latest_intelligence", None) or {}) if monitor else {}
         
         # Pull XAI Narrative
-        xai_data = latest_intel.get("xai", {})
+        xai_data = latest_intel.get("explanation") or latest_intel.get("xai") or {}
         
         # Pull Decision Traces
         decision_traces = DecisionTraceLog.get_instance().get_recent(n=10)
@@ -35,10 +36,8 @@ class ReportEngine:
         }
         
         # Pull Autonomy Status
-        autonomy_enabled = False
-        from main import monitor as app_monitor
-        if hasattr(app_monitor, 'orchestrator'):
-            autonomy_enabled = app_monitor.orchestrator.enabled
+        orchestrator = getattr(monitor, "autonomy_orchestrator", None) if monitor else None
+        autonomy_enabled = bool(getattr(orchestrator, "enabled", False))
             
         return {
             "timestamp": time.time(),

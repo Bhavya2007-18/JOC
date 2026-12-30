@@ -109,13 +109,15 @@ class AutonomyOrchestrator:
         if self.enabled and decision and decision.get("action") and decision.get("action") != "no_action":
             from utils.execution_context import ExecutionContext
             
-            # Create a dedicated context for this autonomous action
+            # Create a dedicated context for this autonomous action (respects JOC_DRY_RUN default)
             context = ExecutionContext.from_request(
-                dry_run=False, # Autonomy usually runs LIVE if enabled
+                dry_run=None,
                 mode="autonomy"
             )
+            exec_decision = dict(decision)
+            exec_decision.setdefault("autopilot_mode", "aggressive")
             
-            action_result = self.action_engine.execute(decision, context=context)
+            action_result = self.action_engine.execute(exec_decision, context=context)
             
             # Register action with feedback engine
             if action_result and action_result.get("status") in ["executed", "simulated"]:
@@ -137,10 +139,13 @@ class AutonomyOrchestrator:
         }
         
         # Phase 4: Deterministic Audit Logging
+        audit_state = dict(threat_data.get("raw_inputs", {}))
+        audit_state["threat_score"] = threat_data.get("threat_score", 0)
         AuditLogger.get_instance().record_tick(
-            state=threat_data.get("raw_inputs", {}),
+            state=audit_state,
             decision=decision,
-            feedback=feedback
+            feedback=feedback,
+            action=action_result,
         )
         
         # Phase 6A: Decision Trace

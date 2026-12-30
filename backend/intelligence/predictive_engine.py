@@ -29,10 +29,11 @@ class PredictiveEngine:
     # Beta (Trend): Lower beta makes the trend less reactive to sudden, brief spikes
     _BETA = 0.1
     
-    # Assumed sampling rate internally for predictions (1 sample per 5 seconds)
-    _ASSUMED_SAMPLE_RATE_SEC = 5.0
+    # Assumed sampling rate internally for predictions (default 15s matching MonitorLoop)
+    _ASSUMED_SAMPLE_RATE_SEC = 15.0
 
-    def __init__(self) -> None:
+    def __init__(self, sample_rate_sec: float = 15.0) -> None:
+        self.sample_rate_sec = max(1.0, float(sample_rate_sec))
         # Holt state tracking
         self.state: Dict[str, Dict[str, float]] = {
             "cpu": {"level": 0.0, "trend": 0.0, "last_val": None},
@@ -153,9 +154,9 @@ class PredictiveEngine:
                 "risk": "LOW"
             }
             
-        # Steps ahead calculation (assuming 1 step = 5 seconds)
-        steps_1m = 60.0 / self._ASSUMED_SAMPLE_RATE_SEC
-        steps_5m = 300.0 / self._ASSUMED_SAMPLE_RATE_SEC
+        # Steps ahead calculation based on actual monitor sampling interval
+        steps_1m = 60.0 / self.sample_rate_sec
+        steps_5m = 300.0 / self.sample_rate_sec
         
         result = {}
         min_eta = -1.0
@@ -175,7 +176,7 @@ class PredictiveEngine:
             eta_seconds = -1.0
             if current_trend > 0.1 and current_level < threshold:
                 steps_to_breach = (threshold - current_level) / current_trend
-                eta_seconds = steps_to_breach * self._ASSUMED_SAMPLE_RATE_SEC
+                eta_seconds = steps_to_breach * self.sample_rate_sec
                 
                 if min_eta == -1.0 or eta_seconds < min_eta:
                     min_eta = eta_seconds

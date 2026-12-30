@@ -1,5 +1,6 @@
 """Main entry point and orchestrator for security analysis."""
 
+from .network_engine import analyze_network
 from .process_engine import get_processes
 from .recommendation_engine import generate_recommendations
 from .risk_engine import calculate_risk
@@ -10,7 +11,8 @@ from .threat_engine import detect_threats
 def analyze_security() -> dict:
     """Run the full security pipeline and return serialized output."""
     processes = get_processes()
-    threats = detect_threats(processes)
+    network_report = analyze_network(processes)
+    threats = detect_threats(processes, network_report=network_report)
     score, level = calculate_risk(threats)
     recommendations = generate_recommendations(threats)
 
@@ -40,6 +42,10 @@ def analyze_security() -> dict:
             }
             for recommendation in recommendations
         ],
+        "network": {
+            "total_connections": network_report.get("total_connections", 0),
+            "unknown_network_apps": network_report.get("unknown_network_apps", []),
+        },
     }
 
     save_security_log(result)

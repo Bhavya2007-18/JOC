@@ -6,30 +6,50 @@ const MAX_RECONNECT_WAIT = 10000;
 let isIntentionalDisconnect = false;
 let intelligenceDebounceTimer = null;
 
+function formatEventTimestamp(rawTs) {
+  if (!rawTs) return new Date().toLocaleTimeString();
+  if (typeof rawTs === 'number') {
+    const ms = rawTs < 1e11 ? rawTs * 1000 : rawTs;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? new Date().toLocaleTimeString() : d.toLocaleTimeString();
+  }
+  const numeric = Number(rawTs);
+  if (!Number.isNaN(numeric) && String(rawTs).trim() !== '') {
+    const ms = numeric < 1e11 ? numeric * 1000 : numeric;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) return d.toLocaleTimeString();
+  }
+  const parsed = new Date(rawTs);
+  return Number.isNaN(parsed.getTime()) ? new Date().toLocaleTimeString() : parsed.toLocaleTimeString();
+}
+
 function normalizeEvent(eventData) {
-  const idSeed = eventData?.timestamp || Date.now();
+  const idSeed = eventData?.id || eventData?.timestamp || Date.now();
   const typeRaw = String(
     eventData?.event_type || eventData?.type || eventData?.severity || 'info'
   ).toLowerCase();
   const mappedType =
-    typeRaw.includes('warn') || typeRaw.includes('critical')
+    typeRaw.includes('warn') || typeRaw.includes('critical') || typeRaw.includes('red')
       ? 'warning'
-      : typeRaw.includes('success')
+      : typeRaw.includes('success') || typeRaw.includes('blue')
         ? 'success'
         : typeRaw.includes('config')
           ? 'config'
           : 'activity';
 
+  const actionMsg = eventData?.action
+    ? `${eventData.source ? `[${String(eventData.source).toUpperCase()}] ` : ''}${eventData.action}`
+    : null;
+
   const message =
     eventData?.message ||
+    actionMsg ||
     eventData?.event ||
     eventData?.title ||
     'Telemetry update';
   return {
     id: `${idSeed}-${Math.floor(Math.random() * 1000)}`,
-    timestamp: eventData?.timestamp
-      ? new Date(Number(eventData.timestamp) * 1000).toLocaleTimeString()
-      : new Date().toLocaleTimeString(),
+    timestamp: formatEventTimestamp(eventData?.timestamp),
     message,
     type: mappedType,
     payload: eventData || {},

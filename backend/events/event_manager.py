@@ -24,6 +24,10 @@ class EventManager:
         # Newest events always appended to the left for easy retrieval
         self._queue = deque(maxlen=500)
         self._subscribers: List[Callable[[Event], Awaitable[None]]] = []
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
 
     async def log_event(self, event: Event) -> None:
         self._queue.appendleft(event)
@@ -33,6 +37,13 @@ class EventManager:
             tasks = [sub(event) for sub in self._subscribers]
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+
+    def emit_sync(self, event: Event) -> None:
+        """Thread-safe event emission for worker threads (IntegrityEngine, MonitorLoop)."""
+        if self._loop and self._loop.is_running():
+            asyncio.run_coroutine_threadsafe(self.log_event(event), self._loop)
+        else:
+            self._queue.appendleft(event)
 
     def get_events(self, limit: int = 100) -> List[Event]:
         # Return newest events up to `limit`

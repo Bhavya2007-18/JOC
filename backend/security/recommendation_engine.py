@@ -67,5 +67,19 @@ def generate_recommendations(threats: list[ThreatItem]) -> list[Recommendation]:
                 )
             )
             seen.add(key)
+            continue
+
+        if threat.category == "unknown_network_activity":
+            recommendations.append(
+                Recommendation(
+                    category=threat.category,
+                    action="Inspect network connections",
+                    explanation="Unrecognized process has active network sockets",
+                    urgency=threat.severity,
+                    process_name=threat.process_name,
+                    pid=threat.pid,
+                )
+            )
+            seen.add(key)
 
     return recommendations

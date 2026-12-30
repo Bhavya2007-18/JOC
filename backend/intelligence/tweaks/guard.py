@@ -59,7 +59,7 @@ class ExecutionGuard:
 
     def check_admin(self, tweak_name: str, context: ExecutionContext) -> GuardReport:
         report = GuardReport()
-        admin_required_for_full_effect = {"clean_ram", "battery_saver"}
+        admin_required_for_full_effect = {"clean_ram", "battery_saver", "disable_service"}
         admin_used = _is_admin()
 
         report.admin_used = admin_used
@@ -112,7 +112,7 @@ class ExecutionGuard:
 
     def confirm_if_high_risk(self, tweak_name: str, context: ExecutionContext) -> GuardReport:
         report = GuardReport()
-        high_risk_tweaks = {"gaming_boost"}
+        high_risk_tweaks = {"gaming_boost", "disable_service"}
         if tweak_name in high_risk_tweaks and context.mode == "execute" and not context.confirmed_high_risk:
             report.blocked = True
             report.warnings.append(

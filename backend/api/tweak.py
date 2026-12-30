@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from intelligence.fixer import FixEngine
 from intelligence.tweaks.decision_engine import TweakDecisionEngine
+from intelligence.tweaks.registry import get_all_tweaks
 from intelligence.monitor_loop import MonitorLoop
 from utils.execution_context import ExecutionContext
 
@@ -37,6 +38,24 @@ def execute_tweak(request: TweakExecuteRequest):
         )
 
     return res
+
+@router.get("/tweak/list")
+def list_tweaks():
+    """Return metadata for all registered system tweaks."""
+    items = []
+    for tweak in get_all_tweaks():
+        risk_val = getattr(tweak.risk_level, "value", str(tweak.risk_level)).lower()
+        items.append(
+            {
+                "id": tweak.name,
+                "name": tweak.name.replace("_", " ").title(),
+                "description": tweak.description,
+                "risk_level": risk_val,
+                "reversible": bool(tweak.reversible),
+            }
+        )
+    return {"tweaks": items}
+
 
 @router.get("/tweak/suggest")
 def suggest_tweak():

@@ -1,5 +1,6 @@
 import json
 import os
+from types import SimpleNamespace
 
 from training.taxonomy import ScenarioTraits
 
@@ -96,6 +97,27 @@ class UnifiedMemoryStore:
             "action_type": best_action,
             "source": "memory",
         }
+
+    def size(self) -> int:
+        return sum(len(actions) for actions in self.scenario_index.values())
+
+    def get_all(self) -> list:
+        entries = []
+        for scenario, actions in self.scenario_index.items():
+            if not isinstance(actions, dict):
+                continue
+            for action_name, stats in actions.items():
+                if not isinstance(stats, dict):
+                    continue
+                entries.append(
+                    SimpleNamespace(
+                        scenario_type=scenario,
+                        action=action_name,
+                        score=round(float(stats.get("avg_impact", 0.0)), 4),
+                        executions=int(stats.get("total_runs", 0)),
+                    )
+                )
+        return entries
 
     def print_memory(self) -> None:
         if not self.scenario_index and not self.trait_index:

@@ -38,7 +38,7 @@ export function Tweaks() {
   const [reverting, setReverting] = useState(false);
   const [animatingTweak, setAnimatingTweak] = useState(null);
 
-  const tweaks = [
+  const BASE_TWEAKS = [
     { 
       id: 'gaming_boost', 
       name: 'Combat Mode', 
@@ -105,8 +105,40 @@ export function Tweaks() {
     },
   ];
 
+  const [tweaks, setTweaks] = useState(BASE_TWEAKS);
+
   useEffect(() => {
     fetchSuggestion();
+    optimizerApi.listTweaks().then((res) => {
+      const remote = res?.data?.tweaks;
+      if (!Array.isArray(remote)) return;
+      const knownIds = new Set(BASE_TWEAKS.map((t) => t.id));
+      const extras = remote
+        .filter((item) => item?.id && !knownIds.has(item.id))
+        .map((item) => {
+          const risk = String(item.risk_level || 'safe').toLowerCase();
+          const impact = risk === 'risky' ? 'HIGH_STRESS' : risk === 'moderate' ? 'MODERATE' : 'LOW_RISK';
+          const color = risk === 'risky' ? 'text-red-400' : risk === 'moderate' ? 'text-amber-400' : 'text-cyan-400';
+          return {
+            id: item.id,
+            name: item.name || item.id.replace(/_/g, ' '),
+            description: item.description || 'System optimization protocol.',
+            icon: Shield,
+            color,
+            impact,
+            type: item.reversible ? 'REVERSIBLE' : 'CLEANUP',
+            actions: [
+              `TARGET: ${item.id.toUpperCase()}`,
+              item.reversible ? 'SNAPSHOT: Pre-execution state backup enabled' : 'ONE-WAY: Reclaims temporary storage',
+              'GUARD: Critical OS process & service protection active',
+            ],
+            details: item.description || '',
+          };
+        });
+      if (extras.length > 0) {
+        setTweaks([...BASE_TWEAKS, ...extras]);
+      }
+    }).catch(() => {});
   }, []);
 
   const resolveResult = (payload) => payload?.result || payload || {};
@@ -204,7 +236,7 @@ export function Tweaks() {
         const reasons = res.meta?.guard?.reasons || [];
         if (reasons.includes('high_risk_unconfirmed') && !confirmHighRisk) {
           const approved = window.confirm(
-            'High-risk execution requires explicit confirmation. Proceed with Combat Mode?'
+            `High-risk execution requires explicit confirmation. Proceed with ${tweak.name}?`
           );
           if (approved) {
             await handleExecute(tweak, { confirmHighRisk: true });

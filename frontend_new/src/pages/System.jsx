@@ -206,6 +206,7 @@ export function System() {
       const target = issue.best_action?.target || issue.target;
       const pid =
         issue.best_action?.pid ??
+        issue.best_action?.parameters?.pid ??
         issue.pid ??
         issue.target_pid ??
         issue.evidence?.fix_action?.pid;

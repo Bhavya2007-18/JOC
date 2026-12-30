@@ -4,7 +4,10 @@ from security.sec_config import IGNORE_SYSTEM_PROCESSES
 from security.sec_models import ProcessInfo, ThreatItem, ThreatSeverity
 
 
-def detect_threats(processes: list[ProcessInfo]) -> list[ThreatItem]:
+def detect_threats(
+    processes: list[ProcessInfo],
+    network_report: dict | None = None,
+) -> list[ThreatItem]:
     """Convert analyzed processes into structured threat items."""
     threats: list[ThreatItem] = []
     seen: set[tuple[str, str]] = set()
@@ -98,6 +101,35 @@ def detect_threats(processes: list[ProcessInfo]) -> list[ThreatItem]:
                         ),
                         pid=proc.pid,
                         process_name=proc.name,
+                    )
+                )
+                seen.add(key)
+
+    if isinstance(network_report, dict):
+        for app in network_report.get("unknown_network_apps", []):
+            if not isinstance(app, dict):
+                continue
+            pid = app.get("pid")
+            raw_name = str(app.get("process_name") or "unknown")
+            norm_name = raw_name.lower()
+            if norm_name in IGNORE_SYSTEM_PROCESSES:
+                continue
+            conn_count = int(app.get("connection_count", 1) or 1)
+            category = "unknown_network_activity"
+            key = (norm_name, category)
+            if key not in seen:
+                threats.append(
+                    ThreatItem(
+                        id=f"{pid}_{category}".lower(),
+                        category=category,
+                        severity=ThreatSeverity.HIGH if conn_count >= 5 else ThreatSeverity.MEDIUM,
+                        title="Unrecognized Network Activity",
+                        description=(
+                            f"Process {raw_name} (PID {pid}) holds "
+                            f"{conn_count} active network connection(s)."
+                        ),
+                        pid=pid,
+                        process_name=raw_name,
                     )
                 )
                 seen.add(key)

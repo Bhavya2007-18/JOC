@@ -9,6 +9,7 @@ from intelligence.action_store import ActionStore
 from intelligence.config import DRY_RUN
 from intelligence.constants import CRITICAL_PROCESSES
 from intelligence.models import ActionRecord, ActionType
+from services.safety.safety_guard import is_action_safe
 from utils.execution_context import ExecutionContext
 from utils.logger import get_logger
 
@@ -207,8 +208,6 @@ def kill_process_safe(pid: int, context: Optional[ExecutionContext] = None, dry_
         }
 
     try:
-        if not execution_allowed:
-            enforce_safe_execution()
         proc.terminate()
         try:
             proc.wait(timeout=3)
@@ -336,8 +335,6 @@ def change_process_priority_safe(pid: int, priority: int, context: Optional[Exec
         }
 
     try:
-        if not execution_allowed:
-            enforce_safe_execution()
         proc.nice(new_nice_value)
         context.log_action("change_priority", {"pid": pid, "name": name, "from": old_nice, "to": new_nice_value})
         action_id = _log_action(
@@ -442,8 +439,6 @@ def suspend_process_safe(pid: int, context: Optional[ExecutionContext] = None, d
         }
 
     try:
-        if not execution_allowed:
-            enforce_safe_execution()
         proc.suspend()
         context.log_action("suspend_process", {"pid": pid, "name": name})
         action_id = _log_action(
@@ -535,8 +530,6 @@ def resume_process_safe(pid: int, context: Optional[ExecutionContext] = None, dr
         }
 
     try:
-        if not execution_allowed:
-            enforce_safe_execution()
         proc.resume()
         context.log_action("resume_process", {"pid": pid, "name": name})
         action_id = _log_action(

@@ -17,7 +17,7 @@ import { Button } from '../components/Button';
 import { SystemHealthScore } from '../components/SystemHealthScore';
 import { EventStream } from '../components/EventStream';
 import { useSystemData } from '../hooks/useSystemData';
-import { systemApi, optimizerApi } from '../api/client';
+import { systemApi, optimizerApi, autonomyApi } from '../api/client';
 import { useSystemMode } from '../context/SystemModeContext';
 import useSystemStore from '../store/useSystemStore';
 import { AnimatePresence, motion as Motion } from 'framer-motion'; // Consistent alias
@@ -51,8 +51,20 @@ export function Dashboard() {
   const [modeLoading, setModeLoading] = useState(false);
   const [boostLoading, setBoostLoading] = useState(false);
   const [flushLoading, setFlushLoading] = useState(false);
+  const [autonomyEnabled, setAutonomyEnabled] = useState(false);
+  const [autonomyLoading, setAutonomyLoading] = useState(false);
   const [protocolStatus, setProtocolStatus] = useState(null);
   const mergedEvents = wsEvents?.length ? wsEvents : historyEvents;
+
+  useEffect(() => {
+    let mounted = true;
+    autonomyApi.getStatus().then((res) => {
+      if (mounted && typeof res?.data?.enabled === 'boolean') {
+        setAutonomyEnabled(res.data.enabled);
+      }
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     if (!stats) return;
@@ -153,10 +165,31 @@ export function Dashboard() {
   const handleFix = async (issue) => {
     if (!issue.best_action) return;
     try {
-      await systemApi.fix(issue.best_action.action_type, issue.best_action.target, issue.best_action.pid);
+      const pid = issue.best_action.pid ?? issue.best_action.parameters?.pid ?? issue.evidence?.fix_action?.pid;
+      await systemApi.fix(issue.best_action.action_type, issue.best_action.target, pid);
       addEvent(`Applied fix: ${issue.best_action.target}`, 'success');
     } catch (err) {
       addEvent(`Fix failed`, 'error');
+    }
+  };
+
+  const handleToggleAutonomy = async () => {
+    if (autonomyLoading) return;
+    setAutonomyLoading(true);
+    try {
+      const next = !autonomyEnabled;
+      const res = next ? await autonomyApi.enable() : await autonomyApi.disable();
+      const updated = Boolean(res?.data?.enabled ?? next);
+      setAutonomyEnabled(updated);
+      addEvent(`Autonomy self-healing ${updated ? 'ENABLED' : 'DISABLED'}`, 'config');
+      setProtocolStatus({
+        type: 'success',
+        message: `Autonomy self-healing ${updated ? 'ENABLED' : 'STANDBY'}`,
+      });
+    } catch (err) {
+      setProtocolStatus({ type: 'error', message: 'Failed to toggle autonomy' });
+    } finally {
+      setAutonomyLoading(false);
     }
   };
 
@@ -358,6 +391,28 @@ export function Dashboard() {
                 <ProtocolBg type="flush" />
                 <Trash2 size={24} className="text-emerald-500 mb-2" />
                 <span className="text-[10px] font-bold uppercase tracking-widest">Cache Cleanup</span>
+              </Button>
+              <Button
+                variant="outline"
+                disabled={autonomyLoading}
+                className={cn(
+                  "col-span-2 flex-row justify-between px-6 h-16 bg-zinc-900 border-white/5 transition-all",
+                  autonomyEnabled ? "border-emerald-500/40 text-emerald-400" : "hover:border-cyan-500/40 text-zinc-400"
+                )}
+                onClick={handleToggleAutonomy}
+              >
+                <span className="flex items-center gap-3">
+                  <BrainCircuit size={20} className={autonomyEnabled ? "text-emerald-400" : "text-cyan-400"} />
+                  <span className="text-[10px] font-bold uppercase tracking-widest">Autonomy Self-Healing</span>
+                </span>
+                <span className={cn(
+                  "px-3 py-1 rounded-full text-[9px] font-bold uppercase tracking-widest border",
+                  autonomyEnabled
+                    ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
+                    : "bg-zinc-800 border-white/10 text-zinc-400"
+                )}>
+                  {autonomyEnabled ? "Active" : "Standby"}
+                </span>
               </Button>
             </div>
           </Card>

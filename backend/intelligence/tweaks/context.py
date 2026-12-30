@@ -1,3 +1,3 @@
-class ExecutionContext:
-    def __init__(self):
-        self.data = {}
+from utils.execution_context import ExecutionContext
+
+__all__ = ["ExecutionContext"]

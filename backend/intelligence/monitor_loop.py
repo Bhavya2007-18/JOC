@@ -4,6 +4,8 @@ import json
 from collections import deque
 from typing import Any, Dict, Optional
 
+from fastapi.encoders import jsonable_encoder
+
 from intelligence.snapshot_provider import collect_snapshot
 from intelligence.action_engine import ActionEngine
 from intelligence.engine import IntelligenceEngine
@@ -68,7 +70,7 @@ class MonitorLoop:
         self.baseline_engine = BaselineEngine(window_size=60)
         self.threat_engine = ThreatEngine()
         self.causal_engine = CausalEngine()
-        self.predictive_engine = PredictiveEngine()
+        self.predictive_engine = PredictiveEngine(sample_rate_sec=float(self.interval))
         self.xai_engine = XAIEngine()
         self.thermal_engine = ThermalEngine()
         self.thermal_predictor = ThermalPredictor()
@@ -310,7 +312,7 @@ class MonitorLoop:
                 "etw_events": etw_events,
                 "etw_event_count": len(etw_events),
                 "issues": issue_dicts,
-                "diagnostic_report": analysis,
+                "diagnostic_report": jsonable_encoder(analysis),
             }
             
             # Phase 3: Autonomy Loop

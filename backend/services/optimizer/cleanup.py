@@ -3,7 +3,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils.execution_context import ExecutionContext
 from utils.logger import get_logger
@@ -139,7 +139,7 @@ def run_cleanup(context: Optional[ExecutionContext] = None, dry_run: bool = Fals
 
     risk = "low"
     confidence = 0.8
-    if not dry_run and total_freed > 0:
+    if not effective_dry_run and total_freed > 0:
         risk = "medium"
         confidence = 0.85
 

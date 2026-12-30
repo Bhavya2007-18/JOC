@@ -18,6 +18,7 @@ import {
 import { cn } from '../utils/cn';
 import { SystemModeProvider } from '../context/SystemModeContext';
 import { DynamicBackground } from './DynamicBackground/DynamicBackground';
+import useSystemStore from '../store/useSystemStore';
 
 const navSpring = { type: "spring", stiffness: 400, damping: 30 };
 
@@ -35,6 +36,7 @@ const navigation = [
 export function Layout() {
   // Fix: Initialize the 'time' state
   const [time, setTime] = useState(new Date().toLocaleTimeString());
+  const connected = useSystemStore((state) => state.connected);
 
   // Fix: Set up the interval to update the clock every second
   useEffect(() => {
@@ -108,8 +110,16 @@ export function Layout() {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-[#00FF94] shadow-[0_0_10px_#00FF94]" />
-                  <span className="text-[10px] font-bold text-[#00FF94] tracking-widest uppercase">System Connected</span>
+                  <span className={cn(
+                    "h-2 w-2 rounded-full",
+                    connected ? "bg-[#00FF94] shadow-[0_0_10px_#00FF94]" : "bg-amber-400 animate-pulse"
+                  )} />
+                  <span className={cn(
+                    "text-[10px] font-bold tracking-widest uppercase",
+                    connected ? "text-[#00FF94]" : "text-amber-400"
+                  )}>
+                    {connected ? "System Connected" : "Reconnecting..."}
+                  </span>
                 </div>
                 <Terminal className="h-3 w-3 text-slate-600" />
               </div>

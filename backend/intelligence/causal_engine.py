@@ -195,7 +195,9 @@ class CausalEngine:
         Returns:
             {
                 "root_cause": str | None,
+                "root_cause_node": str | None,
                 "chain": list[str],
+                "edges": list[dict],
                 "influence_score": float,
                 "all_scores": dict[str, float]
             }
@@ -203,10 +205,22 @@ class CausalEngine:
         if not self.edge_weights:
             return {
                 "root_cause": None,
+                "root_cause_node": None,
                 "chain": [],
+                "edges": [],
                 "influence_score": 0.0,
                 "all_scores": {}
             }
+
+        edges = sorted(
+            [
+                {"from": src, "to": tgt, "weight": round(w, 3)}
+                for src, targets in self.edge_weights.items()
+                for tgt, w in targets.items()
+            ],
+            key=lambda item: item["weight"],
+            reverse=True,
+        )
             
         # Sum outgoing weights for each potential source process
         influence_scores = {}
@@ -219,7 +233,9 @@ class CausalEngine:
         if not influence_scores:
             return {
                 "root_cause": None,
+                "root_cause_node": None,
                 "chain": [],
+                "edges": edges,
                 "influence_score": 0.0,
                 "all_scores": {}
             }
@@ -232,7 +248,9 @@ class CausalEngine:
         if top_score < 0.1:
             return {
                 "root_cause": None,
+                "root_cause_node": None,
                 "chain": [],
+                "edges": edges,
                 "influence_score": 0.0,
                 "all_scores": influence_scores
             }
@@ -242,7 +260,9 @@ class CausalEngine:
         
         return {
             "root_cause": top_process,
+            "root_cause_node": top_process,
             "chain": chain,
+            "edges": edges,
             "influence_score": round(top_score, 3),
             "all_scores": {k: round(v, 3) for k, v in influence_scores.items()}
         }

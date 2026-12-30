@@ -18,17 +18,38 @@ class AuditLogger:
             cls._instance = AuditLogger()
         return cls._instance
         
-    def record_tick(self, state: Dict, decision: Optional[Dict], feedback: Optional[Dict]):
+    def record_tick(
+        self,
+        state: Dict,
+        decision: Optional[Dict],
+        feedback: Optional[Dict],
+        action: Optional[Dict] = None,
+    ):
         """Records a single tick in the autonomy loop."""
+        cpu_val = state.get("cpu", state.get("cpu_usage", 0))
+        ram_val = state.get("ram", state.get("ram_usage", 0))
+        threat_val = state.get("threat_score", state.get("threat", state.get("threat_level", 0)))
+        action_name = (decision or {}).get("action", "no_action")
+        target_name = (decision or {}).get("target")
+        reason_text = (decision or {}).get("reason", "")
+        action_status = (action or {}).get("status")
+        summary = f"{action_name}" + (f" -> {target_name}" if target_name else "")
+        if action_status:
+            summary += f" [{action_status}]"
+
         log_entry = {
             "timestamp": time.time(),
+            "decision_type": str(action_name).upper(),
+            "action_taken": f"{summary} | {reason_text}".strip(" |"),
+            "reasoning": reason_text,
             "state_snapshot": {
-                "cpu": state.get("cpu_usage", 0),
-                "ram": state.get("ram_usage", 0),
-                "threat": state.get("threat_level", 0)
+                "cpu": cpu_val,
+                "ram": ram_val,
+                "threat": threat_val,
             },
-            "decision": decision, 
-            "feedback": feedback
+            "decision": decision,
+            "action": action,
+            "feedback": feedback,
         }
         self.logs.append(log_entry)
         

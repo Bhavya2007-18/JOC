@@ -7,6 +7,7 @@ import psutil
 from intelligence.config import DRY_RUN, AUTOPILOT_MODE
 from intelligence.snapshot_provider import collect_snapshot
 from services.optimizer.process_manager import kill_process_safe, change_process_priority_safe
+from services.rollback import rollback_manager
 from services.safety.safety_guard import is_action_safe
 from utils.execution_context import ExecutionContext
 from typing import Optional, Dict, Any, List
@@ -42,7 +43,7 @@ class ActionEngine:
 		if context is None:
 			# Auto-pilot decisions should provide their own context, but we fallback
 			context = ExecutionContext.from_request(
-				dry_run=decision.get("dry_run", False),
+				dry_run=decision.get("dry_run"),
 				mode=decision.get("autopilot_mode")
 			)
 		action_name = decision.get("action")
@@ -98,7 +99,10 @@ class ActionEngine:
 		if now - self._last_action_time < self._cooldown_seconds:
 			return self._build_result("skipped", action_name, target, reason="cooldown_active")
 
-		mode = str(decision.get("autopilot_mode") or AUTOPILOT_MODE).strip().lower()
+		mode = str(
+			decision.get("autopilot_mode")
+			or ("aggressive" if (context and context.mode == "autonomy") else AUTOPILOT_MODE)
+		).strip().lower()
 
 		if mode == "passive":
 			return self._build_result("skipped", action_name, target, reason="autopilot_passive")
@@ -128,9 +132,10 @@ class ActionEngine:
 			return False
 
 		token = self._rollback_stack.pop()
-		# In a real system, you would reverse the action defined by the token here
-		print(f"Rolling back action: {token['action']} on {token.get('target')}")
-		return True
+		rollback_id = (token.get("params") or {}).get("rollback_id") or token.get("rollback_id")
+		if rollback_id:
+			return rollback_manager.execute_rollback(rollback_id)
+		return bool(token.get("status") == "simulated")
 
 	def _build_result(
 		self,
@@ -213,6 +218,11 @@ class ActionEngine:
 			}
 
 		throttle_priority = 10
+		rollback_id = None
+		if not context.simulated:
+			rollback_id = rollback_manager.capture_pre_action_state(
+				"throttle_process", str(target or pid), pid=pid
+			)
 		result = change_process_priority_safe(
 			pid=pid,
 			priority=throttle_priority,
@@ -237,6 +247,7 @@ class ActionEngine:
 				"dry_run": effective_dry_run,
 				"message": result.get("message"),
 				"action_id": result.get("action_id"),
+				"rollback_id": rollback_id,
 				"risk": result.get("risk"),
 				"confidence": result.get("confidence"),
 			},
@@ -326,6 +337,9 @@ class ActionEngine:
 		if pid is None:
 			return {"status": "failed", "params": {"reason": "no_pid_for_rate_limit"}}
 		
+		rollback_id = rollback_manager.capture_pre_action_state(
+			"priority_down", str(target or pid), pid=pid
+		)
 		# Lower I/O priority of the target process (Windows-specific)
 		try:
 			import ctypes
@@ -336,18 +350,15 @@ class ActionEngine:
 				IDLE_PRIORITY_CLASS = 0x00000040
 				ctypes.windll.kernel32.SetPriorityClass(handle, IDLE_PRIORITY_CLASS)
 				ctypes.windll.kernel32.CloseHandle(handle)
-				# Ensure rollback can rest it
-				self._rollback_stack.append({"action": "rate_limit", "pid": pid})
-				return {"status": "executed", "params": {"strategy": "io_priority_low", "pid": pid}}
-		except Exception as e:
+				return {"status": "executed", "params": {"strategy": "io_priority_low", "pid": pid, "rollback_id": rollback_id}}
+		except Exception:
 			pass
 		
 		# Fallback: use psutil ionice
 		try:
 			proc = psutil.Process(pid)
 			proc.ionice(psutil.IOPRIO_CLASS_IDLE)
-			self._rollback_stack.append({"action": "rate_limit", "pid": pid})
-			return {"status": "executed", "params": {"strategy": "ionice_idle", "pid": pid}}
+			return {"status": "executed", "params": {"strategy": "ionice_idle", "pid": pid, "rollback_id": rollback_id}}
 		except Exception:
 			return {"status": "failed", "params": {"reason": "rate_limit_not_supported"}}
 
@@ -358,10 +369,10 @@ class ActionEngine:
 		if pid is None:
 			return {"status": "failed", "params": {"reason": "no_pid"}}
 		try:
+			rollback_id = rollback_manager.capture_pre_action_state("suspend", str(target or pid), pid=pid)
 			proc = psutil.Process(pid)
 			proc.suspend()
-			self._rollback_stack.append({"action": "suspend", "pid": pid})
-			return {"status": "executed", "params": {"pid": pid, "name": proc.name()}}
+			return {"status": "executed", "params": {"pid": pid, "name": proc.name(), "rollback_id": rollback_id}}
 		except Exception as e:
 			return {"status": "failed", "params": {"reason": str(e)}}
 

@@ -1,6 +1,7 @@
 import asyncio
 from typing import Optional, List
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
 
 from state.system_state import get_state
@@ -29,6 +30,24 @@ def get_current_status():
 @router.get("/events")
 def get_recent_events(limit: int = 100):
     return [ev.dict() for ev in get_event_manager().get_events(limit)]
+
+
+@router.get("/thermal/state")
+def get_thermal_state():
+    from intelligence.monitor_loop import MonitorLoop
+    monitor = MonitorLoop.get_instance()
+    if monitor and getattr(monitor, "latest_intelligence", None):
+        return monitor.latest_intelligence.get("thermal") or {}
+    return {}
+
+
+@router.get("/thermal/prediction")
+def get_thermal_prediction():
+    from intelligence.monitor_loop import MonitorLoop
+    monitor = MonitorLoop.get_instance()
+    if monitor and getattr(monitor, "latest_intelligence", None):
+        return monitor.latest_intelligence.get("thermal_prediction") or {}
+    return {}
 
 @router.post("/simulation/start")
 async def start_sim(req: SimStartRequest = SimStartRequest()):
@@ -68,9 +87,10 @@ class ConnectionManager:
         self.active_connections.discard(websocket)
 
     async def broadcast(self, message: dict):
+        encoded = jsonable_encoder(message)
         for connection in list(self.active_connections):
             try:
-                await connection.send_json(message)
+                await connection.send_json(encoded)
             except Exception:
                 self.disconnect(connection)
 
@@ -79,15 +99,28 @@ manager = ConnectionManager()
 async def broadcast_state_task():
     while True:
         try:
-            state_dict = get_state().to_dict()
+            from intelligence.monitor_loop import MonitorLoop
+            from services.optimizer.power_mode import get_current_mode
+            monitor = MonitorLoop.get_instance()
+            state_obj = get_state()
+
+            if state_obj.simulation_status != "running" and monitor and monitor.latest_snapshot:
+                snap = monitor.latest_snapshot
+                threat_score = (monitor.latest_intelligence or {}).get("threat", {}).get("threat_score", 0)
+                state_obj.update_sync({
+                    "mode": str(get_current_mode() or "smart").upper(),
+                    "cpu_usage": float(getattr(snap, "cpu_percent", 0.0) or 0.0),
+                    "ram_usage": float(getattr(snap, "memory_percent", 0.0) or 0.0),
+                    "threat_level": int(threat_score or 0),
+                })
+
+            state_dict = state_obj.to_dict()
             await manager.broadcast({
                 "type": "state_update",
                 "data": state_dict
             })
             
             # Broadcast the complete intelligent threat/pred/xai payload
-            from intelligence.monitor_loop import MonitorLoop
-            monitor = MonitorLoop.get_instance()
             if monitor and hasattr(monitor, 'latest_intelligence') and monitor.latest_intelligence:
                 await manager.broadcast({
                     "type": "intelligence_update",
@@ -112,6 +145,8 @@ _state_task = None
 def start_broadcast_task():
     global _state_task
     if _state_task is None or _state_task.done():
+        loop = asyncio.get_running_loop()
+        get_event_manager().bind_loop(loop)
         _state_task = asyncio.create_task(broadcast_state_task())
         
         async def on_event(event: Event):

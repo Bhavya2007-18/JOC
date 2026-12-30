@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.config import ValidationConfig, get_validation_config
+from events.event_manager import Event, get_event_manager
+from state.system_state import get_state
 from models.simulation_models import (
     EvaluationData,
     MetricsData,
@@ -191,6 +193,15 @@ class IntegrityEngine:
         observations: List[Dict[str, Any]] = []
 
         try:
+            get_state().update_sync({"simulation_status": "running"})
+            get_event_manager().emit_sync(
+                Event(
+                    type="red_action",
+                    action=f"Battle Station started: {', '.join(t.value for t in requested_types)}",
+                    source="red_team",
+                    metadata={"simulation_id": simulation_id, "difficulty": difficulty},
+                )
+            )
             self._transition(SimulationState.initializing, correlation_id, "Initializing simulation run", timeline)
             self._assert_not_timeout(start)
 
@@ -283,6 +294,14 @@ class IntegrityEngine:
                 logger.error("Feedback loop error: %s", fb_err)
 
             self._transition(SimulationState.completed, correlation_id, "Simulation completed", timeline)
+            get_event_manager().emit_sync(
+                Event(
+                    type="blue_action",
+                    action=f"Simulation completed: score {evaluation.total_score} ({evaluation.verdict.value})",
+                    source="blue_team",
+                    metadata={"simulation_id": simulation_id, "score": evaluation.total_score},
+                )
+            )
             report = SimulationReport(
                 simulation_id=simulation_id,
                 simulation_type=primary_type,
@@ -329,6 +348,7 @@ class IntegrityEngine:
             return failed_report
 
         finally:
+            get_state().update_sync({"simulation_status": "stopped"})
             self.runtime_control.clear_kill_switch()
             self._transition(SimulationState.idle, correlation_id, "Engine returned to IDLE", timeline)
 

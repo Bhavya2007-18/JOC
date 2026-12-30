@@ -1,6 +1,6 @@
 # JOC — The Sentinel Engine
 
-**JOC** (Just-On-Command) is an intelligent, real-time system optimization and security platform. It continuously monitors CPU, RAM, disk, thermal, and process activity, applies multi-factor threat scoring, predicts resource exhaustion, and executes safe, user-approved remediations — all orchestrated through a 7-stage intelligence pipeline and served via a modern React dashboard.
+**JOC** (Just-On-Command) is an intelligent, real-time system optimization and security platform. It continuously monitors CPU, RAM, disk, thermal, network, and process activity, applies multi-factor threat scoring, predicts resource exhaustion, and executes safe, user-approved remediations — all orchestrated through a 9-stage intelligence & cognition pipeline and served via a modern React 19 PWA dashboard.
 
 > "This is the problem → here's the root cause → here's what will happen next → do you want me to fix it?"
 
@@ -10,22 +10,24 @@
 
 JOC goes beyond traditional system monitors by combining **statistical anomaly detection**, **causal root-cause analysis**, **predictive forecasting**, and **explainable AI narratives** into a single feedback loop. A dedicated security module scans running processes for suspicious or unknown activity, scores system-wide risk, and generates actionable recommendations.
 
-The platform operates as a decoupled client-server application:
-- **Backend** — A Python/FastAPI server that collects system snapshots every 5 seconds, runs them through a multi-engine intelligence pipeline, and exposes structured JSON endpoints plus a WebSocket for real-time state broadcast.
-- **Frontend** — A React 19 SPA (Vite + TailwindCSS) with pages for Dashboard, System, Storage, Tweaks, and History, connected to the backend via REST and WebSocket.
+The platform operates as a decoupled client-server application (with PyInstaller standalone packaging support):
+- **Backend** — A Python/FastAPI server that collects system snapshots every 15 seconds, runs them through a 9-stage intelligence pipeline, and exposes structured JSON endpoints plus a 1 Hz WebSocket for real-time state broadcast.
+- **Frontend** — A React 19 PWA (Vite 8 + TailwindCSS 4) with 9 views (`Dashboard`, `System`, `Storage`, `Tweaks`, `Security`, `Intelligence / Cognition`, `History`, `Protocol Report`, and `Session Report`), connected to the backend via REST and WebSocket.
 
 ---
 
 ## Features
 
-### Intelligence Pipeline (7-Stage)
+### Intelligence & Cognition Pipeline (9-Stage)
 - **Baseline Engine** — Adaptive sliding-window statistics (mean, σ, z-score) over CPU and RAM to define "normal" behavior
 - **Threat Engine** — Multi-factor composite scoring (z-score magnitude, rate-of-change, duration, cross-metric correlation) with EMA smoothing (SAFE → SUSPICIOUS → THREAT → CRITICAL)
-- **Causal Engine** — Temporal directed-graph construction that links resource-heavy processes to system spikes, producing root-cause chains via BFS traversal
-- **Predictive Engine** — Holt's Double Exponential Smoothing for 1-minute and 5-minute CPU/RAM forecasts with time-to-critical estimation
-- **XAI Engine** — Translates raw metrics from all engines into structured, human-readable narratives (summary, cause, impact, prediction, recommended action)
-- **Thermal Intelligence** — Temperature estimation with hysteresis-based state classification (COOL → WARM → HOT → CRITICAL), thermal velocity tracking, and predictive thermal risk scoring
+- **Causal Engine** — Temporal directed-graph construction that links resource-heavy processes to system spikes, producing root-cause chains and topological edge weights via BFS traversal
+- **Predictive Engine** — Calibrated Holt's Double Exponential Smoothing for 1-minute and 5-minute CPU/RAM forecasts with time-to-critical estimation
+- **XAI Engine** — Translates raw metrics and decision traces into structured, human-readable narratives (summary, cause, impact, prediction, recommended action, autonomy rationale)
+- **Thermal Intelligence** — Hardware sensor adapters (`LibreHardwareMonitor` WMI / `pynvml`) with synthetic fallback, hysteresis state classification (COOL → WARM → HOT → CRITICAL), velocity tracking, and thermal risk scoring
 - **Thermal Predictor** — Forecasts future temperature with time-to-critical alerts; integrates into the causal graph for cross-domain root-cause analysis
+- **Pattern Cognition & Cross-Scenario Learning** — Classifies workload dynamics (`spike`, `burst`, `oscillation`, `leak`, `stable`) and persists response efficacy in SQLite (`pattern_memory.db`)
+- **ETW / Process Telemetry Stream** — Kernel process-start/stop event polling (ETW provider with `psutil` fallback) auto-linked into the causal graph
 
 ### Security Analysis
 - **Process Scanner** — Classifies running processes as `known_safe`, `suspicious`, `unknown`, or `idle_resource_hog` based on behavior signals
@@ -155,18 +157,21 @@ npm run dev
 
 The dashboard will be available at `http://localhost:5173`.
 
-### Run Tweak Diagnostics
+### Run Tweak Diagnostics & Smoke Tests
 ```bash
 python diagnose_tweaks.py
+pytest backend/tests/test_smoke_pipeline.py
 ```
-Executes all registered tweaks in dry-run mode to verify they load and execute without errors.
+Verifies all 10 registered tweaks in dry-run mode and validates REST/WebSocket/Autonomy/Security pipelines.
 
-### GPU Stress Test (Optional)
+### Stress Tests (Optional)
 ```bash
 cd accelaration_script
-python gpu_script.py
+python cpu_script.py --duration 30    # Multi-core CPU stress
+python gpu_script.py                  # PyTorch CUDA/CPU matrix stress
+python both_script.py --duration 30   # Combined CPU + GPU/matrix stress
 ```
-Runs continuous large matrix multiplications on CUDA (falls back to CPU if no GPU is available). Useful for testing thermal intelligence under sustained load.
+Useful for testing thermal intelligence, anomaly detection, and causal root-cause isolation under sustained load.
 
 ---
 
@@ -176,7 +181,8 @@ Runs continuous large matrix multiplications on CUDA (falls back to CPU if no GP
 
 | Variable | Default | Description |
 |---|---|---|
-| `JOC_DRY_RUN` | `"true"` | When `true`, all system-modifying actions are simulated. Set to `"false"` for live execution. |
+| `JOC_DRY_RUN` | `"true"` | Global default when a request omits `dry_run`. Explicit UI executions override per-request via `ExecutionContext`. |
+| `JOC_AUTOPILOT_MODE` | `"assist"` | Default non-autonomy `ActionEngine` policy (`passive` / `assist` / `aggressive`). |
 | `JOC_CPU_CEILING` | `90.0` | CPU usage ceiling (%) for simulation validation |
 | `JOC_MEMORY_CEILING` | `90.0` | Memory usage ceiling (%) for simulation validation |
 | `JOC_SIM_TIMEOUT` | `60` | Simulation timeout in seconds |
@@ -194,14 +200,14 @@ Runs continuous large matrix multiplications on CUDA (falls back to CPU if no GP
 Located in `backend/intelligence/config.py`:
 
 ```python
-CPU_THRESHOLD = 80          # CPU usage % to trigger HIGH_CPU issue
-MEMORY_THRESHOLD = 80       # Memory usage % to trigger HIGH_MEMORY issue
+CPU_THRESHOLD = 80             # CPU usage % to trigger HIGH_CPU issue
+MEMORY_THRESHOLD = 80          # Memory usage % to trigger HIGH_MEMORY issue
 PROCESS_COUNT_THRESHOLD = 300  # Max background process count
-SNAPSHOT_INTERVAL_SECONDS = 5  # Monitor loop frequency
-MAX_HISTORY_LENGTH = 100    # Rolling snapshot history size
-CPU_WEIGHT = 0.4            # Health score: CPU weight
-MEMORY_WEIGHT = 0.4         # Health score: Memory weight
-PROCESS_WEIGHT = 0.2        # Health score: Process count weight
+SNAPSHOT_INTERVAL_SECONDS = 15 # Monitor loop frequency
+MAX_HISTORY_LENGTH = 100       # Rolling snapshot history size
+CPU_WEIGHT = 0.4               # Health score: CPU weight
+MEMORY_WEIGHT = 0.4            # Health score: Memory weight
+PROCESS_WEIGHT = 0.2           # Health score: Process count weight
 ```
 
 ---
@@ -302,8 +308,8 @@ JOC/
 │       └── context/                   # React context providers
 ├── accelaration_script/               # CPU/GPU stress-testing scripts
 │   ├── gpu_script.py                  # PyTorch CUDA matrix multiplication loop
-│   ├── cpu_script.py                  # CPU stress (placeholder)
-│   └── both_script.py                # Combined stress (placeholder)
+│   ├── cpu_script.py                  # Multi-core CPU stress generator
+│   └── both_script.py                # Combined CPU + GPU/matrix stress generator
 ├── docs/                              # Technical documentation
 ├── requirements.txt                   # Python dependencies
 ├── diagnose_tweaks.py                 # Tweak diagnostic runner
