@@ -63,10 +63,9 @@ export function connectWebSocket() {
   
   isIntentionalDisconnect = false;
   
-  // Connect to the WebSocket
+  // Connect to the WebSocket (Vite dev -> localhost:8000, bundled app -> active origin host)
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  // Allow overriding host for prod
-  const host = window.location.hostname === 'localhost' ? 'localhost:8000' : window.location.host;
+  const host = import.meta.env.DEV ? 'localhost:8000' : window.location.host;
   ws = new WebSocket(`${protocol}://${host}/api/ws/live`);
 
   ws.onopen = () => {

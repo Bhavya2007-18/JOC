@@ -121,3 +121,16 @@ def test_fix_and_security_network_pipeline():
     assert "risk_score" in sec_body
     assert "network" in sec_body
     assert "total_connections" in sec_body["network"]
+
+
+def test_desktop_launcher_helpers():
+    import desktop_app
+
+    port = desktop_app._pick_port(preferred=0, host="127.0.0.1")
+    assert isinstance(port, int) and port > 0
+
+    api = desktop_app.DesktopWindowAPI()
+    api.minimize()
+    api.toggle_maximize()
+    api.close()
+

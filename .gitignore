@@ -1,5 +1,8 @@
 node_modules
 dist
+build/
+backend/frontend_dist/
+backend/assets/joc.ico
 .DS_Store
 *.log
 .env

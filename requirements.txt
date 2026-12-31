@@ -4,3 +4,5 @@ pydantic
 psutil
 numpy
 matplotlib
+pywebview
+pyinstaller

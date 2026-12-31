@@ -1,7 +1,11 @@
 import axios from 'axios';
 
+const API_BASE = import.meta.env.DEV
+  ? 'http://localhost:8000'
+  : window.location.origin;
+
 const api = axios.create({
-  baseURL: 'http://localhost:8000',
+  baseURL: API_BASE,
   timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
@@ -146,7 +150,7 @@ export const securityApi = {
 export const reportApi = {
   getSessionReport: () => api.get('/report/'),
   exportReport: () => {
-    window.open('http://localhost:8000/report/export', '_blank');
+    window.open(`${API_BASE}/report/export`, '_blank');
   },
 };
 

@@ -148,19 +148,23 @@ class LearningEngine:
         """Returns full internal state for API reporting."""
         return self._performance
 
+    def _default_path(self) -> str:
+        from utils.paths import get_persistent_path
+        return str(get_persistent_path("learning_state.json", "autonomy"))
+
     def save(self, path: str = None) -> None:
         if path is None:
-            path = os.path.join(os.path.dirname(__file__), "learning_state.json")
+            path = self._default_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(self._performance, f, indent=2)
 
     def load(self, path: str = None) -> None:
         if path is None:
-            path = os.path.join(os.path.dirname(__file__), "learning_state.json")
+            path = self._default_path()
         if not os.path.exists(path):
             return
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
         for action, stats in data.items():
             if action in self._performance:

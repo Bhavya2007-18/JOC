@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 
 def save_security_log(result: dict) -> None:
     """Persist a security analysis result as a timestamped JSON log entry."""
-    logs_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
-    log_file = os.path.join(logs_dir, "security_logs.json")
+    from utils.paths import get_persistent_path
 
-    os.makedirs(logs_dir, exist_ok=True)
+    log_path = get_persistent_path("security_logs.json", "logs")
+    log_file = str(log_path)
+    os.makedirs(str(log_path.parent), exist_ok=True)
 
     if os.path.exists(log_file):
         try:

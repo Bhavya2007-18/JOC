@@ -449,7 +449,8 @@ class IntegrityEngine:
         self._log_event(correlation_id=correlation_id, event="state_transition", payload=transition)
 
     def _logs_path(self) -> Path:
-        backend_root = Path(__file__).resolve().parents[2]
+        from utils.paths import get_persistent_dir
+        backend_root = get_persistent_dir()
         configured = Path(self.config.log_file_path)
         path = configured if configured.is_absolute() else backend_root / configured
         path.parent.mkdir(parents=True, exist_ok=True)

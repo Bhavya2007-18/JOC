@@ -3,7 +3,7 @@ import sys
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 if getattr(sys, 'frozen', False):
     BACKEND_DIR = Path(sys._MEIPASS)
@@ -109,9 +109,25 @@ app.include_router(trace_router)
 from api.report_routes import router as report_router
 app.include_router(report_router)
 
-import os
 from fastapi.staticfiles import StaticFiles
 
-frontend_dist = os.path.join(BACKEND_DIR, "frontend_dist")
-if os.path.exists(frontend_dist):
-    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="static")
+frontend_dist = (BACKEND_DIR / "frontend_dist").resolve()
+if not (frontend_dist / "index.html").exists() and not getattr(sys, "frozen", False):
+    alt_dist = (BACKEND_DIR.parent / "frontend_new" / "dist").resolve()
+    if (alt_dist / "index.html").exists():
+        frontend_dist = alt_dist
+
+if (frontend_dist / "index.html").exists():
+    assets_dir = frontend_dist / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend_assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        if full_path:
+            candidate = (frontend_dist / full_path).resolve()
+            if str(candidate).startswith(str(frontend_dist)) and candidate.is_file():
+                return FileResponse(str(candidate))
+        return FileResponse(str(frontend_dist / "index.html"))

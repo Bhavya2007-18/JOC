@@ -37,6 +37,23 @@ export function Layout() {
   // Fix: Initialize the 'time' state
   const [time, setTime] = useState(new Date().toLocaleTimeString());
   const connected = useSystemStore((state) => state.connected);
+  const hostLabel = import.meta.env.DEV
+    ? 'localhost:8000'
+    : (typeof window !== 'undefined' ? window.location.host : '127.0.0.1:8000');
+
+  const handleMinimize = () => {
+    window.pywebview?.api?.minimize?.();
+  };
+  const handleToggleMaximize = () => {
+    window.pywebview?.api?.toggle_maximize?.();
+  };
+  const handleCloseWindow = () => {
+    if (window.pywebview?.api?.close) {
+      window.pywebview.api.close();
+    } else {
+      window.close();
+    }
+  };
 
   // Fix: Set up the interval to update the clock every second
   useEffect(() => {
@@ -127,7 +144,7 @@ export function Layout() {
               <div className="p-3 bg-zinc-950/50 rounded-lg border border-white/5">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-[8px] text-slate-500 uppercase font-bold tracking-widest">Host Proxy</span>
-                  <span className="text-[9px] text-slate-400 font-medium">localhost:8000</span>
+                  <span className="text-[9px] text-slate-400 font-medium">{hostLabel}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-[8px] text-slate-500 uppercase font-bold tracking-widest">Node Time</span>
@@ -142,16 +159,22 @@ export function Layout() {
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col gap-4 min-w-0">
-          {/* Mock Window Title Bar */}
-          <header className="h-12 rounded-xl bg-zinc-900/60 backdrop-blur-xl border border-white/5 flex items-center justify-between px-8">
+          {/* Desktop Window Title Bar */}
+          <header className="pywebview-drag-region h-12 rounded-xl bg-zinc-900/60 backdrop-blur-xl border border-white/5 flex items-center justify-between px-8 select-none">
             <div className="flex items-center gap-3">
               <div className="h-1.5 w-1.5 rounded-full bg-accent-blue shadow-[0_0_8px_rgba(0,229,255,0.4)]" />
               <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">JOC Sentinel</span>
             </div>
             <div className="flex items-center gap-4">
-              <Minus className="h-3 w-3 text-slate-600 hover:text-[#00E5FF] cursor-pointer transition-colors" />
-              <XOctagon className="h-2.5 w-2.5 text-slate-600 hover:text-[#00E5FF] cursor-pointer transition-colors" />
-              <XCircle className="h-3.5 w-3.5 text-slate-600 hover:text-[#FF3D57] cursor-pointer transition-colors" />
+              <button type="button" onClick={handleMinimize} title="Minimize" className="p-1 text-slate-600 hover:text-[#00E5FF] cursor-pointer transition-colors">
+                <Minus className="h-3 w-3" />
+              </button>
+              <button type="button" onClick={handleToggleMaximize} title="Maximize / Restore" className="p-1 text-slate-600 hover:text-[#00E5FF] cursor-pointer transition-colors">
+                <XOctagon className="h-2.5 w-2.5" />
+              </button>
+              <button type="button" onClick={handleCloseWindow} title="Close" className="p-1 text-slate-600 hover:text-[#FF3D57] cursor-pointer transition-colors">
+                <XCircle className="h-3.5 w-3.5" />
+              </button>
             </div>
           </header>
 

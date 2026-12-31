@@ -1,6 +1,24 @@
 """Small shared utility functions for the security module."""
 
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+
+def current_timestamp() -> str:
+    """Return current UTC timestamp as an ISO-8601 string."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def safe_connection_pid(conn: Any) -> Optional[int]:
+    """Safely extract a positive integer PID from a psutil connection object."""
+    try:
+        pid = getattr(conn, "pid", None)
+        if pid is None:
+            return None
+        pid_int = int(pid)
+        return pid_int if pid_int > 0 else None
+    except Exception:
+        return None
 
 
 def format_bytes(n: int) -> str:

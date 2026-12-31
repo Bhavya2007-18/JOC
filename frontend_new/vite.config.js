@@ -4,12 +4,14 @@ import react from '@vitejs/plugin-react'
 
 import { VitePWA } from 'vite-plugin-pwa'
 
+const isDesktopBuild = process.env.JOC_DESKTOP_BUILD === '1'
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    VitePWA({
+    ...(!isDesktopBuild ? [VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
@@ -38,6 +40,6 @@ export default defineConfig({
           }
         ]
       }
-    })
+    })] : [])
   ],
 })

@@ -157,6 +157,19 @@ npm run dev
 
 The dashboard will be available at `http://localhost:5173`.
 
+### Build Standalone Windows Desktop App (`.exe`)
+```bash
+# Option A: One-click batch builder (activates venv, builds React UI, generates icon & dist\JOC_Sentinel.exe)
+build_desktop.bat
+
+# Option B: Python CLI builder (supports --onedir, --admin, --console, --skip-ui)
+python build_desktop.py --install-deps
+
+# Preview native desktop window directly without compiling an .exe
+python backend/desktop_app.py
+```
+Produces `dist/JOC_Sentinel.exe`, bundling the FastAPI backend and React UI into a single native Windows desktop window (`pywebview` with automatic Edge/Chrome `--app` fallback) with persistent runtime data stored in `%APPDATA%\JOC_Sentinel`.
+
 ### Run Tweak Diagnostics & Smoke Tests
 ```bash
 python diagnose_tweaks.py

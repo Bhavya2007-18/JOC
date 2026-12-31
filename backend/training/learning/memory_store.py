@@ -1,11 +1,24 @@
 import json
 import os
+import shutil
+import sys
 from types import SimpleNamespace
 
 from training.taxonomy import ScenarioTraits
+from utils.paths import get_persistent_path
 
 BASE_DIR = os.path.dirname(__file__)
-MEMORY_PATH = os.path.join(BASE_DIR, "memory.json")
+_BUNDLED_MEMORY_PATH = os.path.join(BASE_DIR, "memory.json")
+if getattr(sys, "frozen", False):
+    _PERSISTENT_MEMORY = str(get_persistent_path("training_memory.json", "training"))
+    if not os.path.exists(_PERSISTENT_MEMORY) and os.path.exists(_BUNDLED_MEMORY_PATH):
+        try:
+            shutil.copy2(_BUNDLED_MEMORY_PATH, _PERSISTENT_MEMORY)
+        except OSError:
+            pass
+    MEMORY_PATH = _PERSISTENT_MEMORY
+else:
+    MEMORY_PATH = _BUNDLED_MEMORY_PATH
 
 
 class UnifiedMemoryStore:

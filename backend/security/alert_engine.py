@@ -42,10 +42,11 @@ def check_for_alert(result: dict) -> dict | None:
 
 def save_alert(alert: dict) -> None:
     """Append an alert to the JSON alert log, retaining only the last 50 entries."""
-    logs_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
-    alerts_file = os.path.join(logs_dir, "security_alerts.json")
+    from utils.paths import get_persistent_path
 
-    os.makedirs(logs_dir, exist_ok=True)
+    alert_path = get_persistent_path("security_alerts.json", "logs")
+    alerts_file = str(alert_path)
+    os.makedirs(str(alert_path.parent), exist_ok=True)
 
     if os.path.exists(alerts_file):
         try:

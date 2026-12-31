@@ -1,5 +1,5 @@
 import math
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 from collections import deque
 
 class DecisionEngine:
