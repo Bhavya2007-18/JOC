@@ -1,137 +1,67 @@
 import useSystemStore from '../store/useSystemStore';
 
 let ws = null;
-let reconnectWait = 1000;
-const MAX_RECONNECT_WAIT = 10000;
-let isIntentionalDisconnect = false;
-let intelligenceDebounceTimer = null;
+let retryTimer = null;
+let retryDelay = 1000;
+const MAX_RETRY_DELAY = 10000;
 
-function formatEventTimestamp(rawTs) {
-  if (!rawTs) return new Date().toLocaleTimeString();
-  if (typeof rawTs === 'number') {
-    const ms = rawTs < 1e11 ? rawTs * 1000 : rawTs;
-    const d = new Date(ms);
-    return Number.isNaN(d.getTime()) ? new Date().toLocaleTimeString() : d.toLocaleTimeString();
-  }
-  const numeric = Number(rawTs);
-  if (!Number.isNaN(numeric) && String(rawTs).trim() !== '') {
-    const ms = numeric < 1e11 ? numeric * 1000 : numeric;
-    const d = new Date(ms);
-    if (!Number.isNaN(d.getTime())) return d.toLocaleTimeString();
-  }
-  const parsed = new Date(rawTs);
-  return Number.isNaN(parsed.getTime()) ? new Date().toLocaleTimeString() : parsed.toLocaleTimeString();
+function toEvent(data) {
+  const at = Number(data?.timestamp) > 0 ? Number(data.timestamp) * 1000 : Date.now();
+  const kind = String(data?.event_type || data?.severity || 'info').toLowerCase();
+  const tone = /warn|critical|red/.test(kind) ? 'warning' : /success|blue/.test(kind) ? 'success' : 'info';
+  return {
+    id: `w-${data?.id ?? at}`,
+    at,
+    message: data?.message || data?.action || data?.title || 'Update',
+    type: tone,
+  };
 }
 
-function normalizeEvent(eventData) {
-  const idSeed = eventData?.id || eventData?.timestamp || Date.now();
-  const typeRaw = String(
-    eventData?.event_type || eventData?.type || eventData?.severity || 'info'
-  ).toLowerCase();
-  const mappedType =
-    typeRaw.includes('warn') || typeRaw.includes('critical') || typeRaw.includes('red')
-      ? 'warning'
-      : typeRaw.includes('success') || typeRaw.includes('blue')
-        ? 'success'
-        : typeRaw.includes('config')
-          ? 'config'
-          : 'activity';
-
-  const actionMsg = eventData?.action
-    ? `${eventData.source ? `[${String(eventData.source).toUpperCase()}] ` : ''}${eventData.action}`
-    : null;
-
-  const message =
-    eventData?.message ||
-    actionMsg ||
-    eventData?.event ||
-    eventData?.title ||
-    'Telemetry update';
-  return {
-    id: `${idSeed}-${Math.floor(Math.random() * 1000)}`,
-    timestamp: formatEventTimestamp(eventData?.timestamp),
-    message,
-    type: mappedType,
-    payload: eventData || {},
-  };
+export function handleMessage(message) {
+  const store = useSystemStore.getState();
+  if (message.type === 'state_update') {
+    const mode = String(message.data?.mode || '').toLowerCase();
+    if (mode && mode !== store.mode && !store.modePending) store.setState({ mode });
+  } else if (message.type === 'intelligence_update') {
+    store.setIntelligence(message.data);
+  } else if (message.type === 'autonomy_update') {
+    const enabled = message.data?.enabled;
+    if (typeof enabled === 'boolean' && enabled !== store.autopilot) store.setState({ autopilot: enabled });
+  } else if (message.type === 'event') {
+    store.addEvent(toEvent(message.data));
+  }
 }
 
 export function connectWebSocket() {
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
-  
-  isIntentionalDisconnect = false;
-  
-  // Connect to the WebSocket (Vite dev -> localhost:8000, bundled app -> active origin host)
+  if (ws) return;
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
   const host = import.meta.env.DEV ? 'localhost:8000' : window.location.host;
-  ws = new WebSocket(`${protocol}://${host}/api/ws/live`);
+  const socket = new WebSocket(`${protocol}://${host}/api/ws/live`);
+  ws = socket;
 
-  ws.onopen = () => {
-    useSystemStore.getState().setState({ connected: true });
-    reconnectWait = 1000; // reset
+  socket.onopen = () => {
+    retryDelay = 1000;
+    useSystemStore.setState({ connected: true });
   };
-
-  ws.onmessage = (event) => {
+  socket.onmessage = (event) => {
     try {
-      const parsed = JSON.parse(event.data);
-      if (parsed.type === 'state_update') {
-        const stateData = parsed.data;
-        useSystemStore.getState().setState({
-          systemMode: stateData.mode,
-          cpuUsage: stateData.cpu_usage,
-          ramUsage: stateData.ram_usage,
-          threatLevel: stateData.threat_level,
-          simulationStatus: stateData.simulation_status,
-        });
-      } else if (parsed.type === 'intelligence_update') {
-        // Debounce rapid server pushes to avoid excessive re-renders.
-        if (intelligenceDebounceTimer) {
-          clearTimeout(intelligenceDebounceTimer);
-        }
-        intelligenceDebounceTimer = setTimeout(() => {
-          useSystemStore.getState().setIntelligenceUpdate(parsed.data || {});
-        }, 160);
-      } else if (parsed.type === 'thermal_update') {
-        useSystemStore.getState().setState({
-          thermal: parsed.data || null,
-        });
-      } else if (parsed.type === 'thermal_prediction') {
-        useSystemStore.getState().setState({
-          thermalPrediction: parsed.data || null,
-        });
-      } else if (parsed.type === 'event') {
-        useSystemStore.getState().addEvent(normalizeEvent(parsed.data));
-      }
-    } catch (err) {
-      console.error('Error parsing WS message:', err);
+      handleMessage(JSON.parse(event.data));
+    } catch (error) {
+      console.error('Could not read a live update:', error);
     }
   };
-
-  ws.onclose = () => {
-    useSystemStore.getState().setState({ connected: false });
+  socket.onclose = () => {
+    if (ws !== socket) return; // closed on purpose
     ws = null;
-    if (!isIntentionalDisconnect) {
-      setTimeout(connectWebSocket, reconnectWait);
-      reconnectWait = Math.min(reconnectWait * 2, MAX_RECONNECT_WAIT);
-    }
-  };
-
-  ws.onerror = (err) => {
-    console.error('WS error:', err);
-    if(ws) ws.close();
+    useSystemStore.setState({ connected: false });
+    retryTimer = setTimeout(connectWebSocket, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);
   };
 }
 
 export function disconnectWebSocket() {
-  isIntentionalDisconnect = true;
-  if (ws) {
-    ws.close();
-    ws = null;
-  }
-  if (intelligenceDebounceTimer) {
-    clearTimeout(intelligenceDebounceTimer);
-    intelligenceDebounceTimer = null;
-  }
+  clearTimeout(retryTimer);
+  const socket = ws;
+  ws = null;
+  socket?.close();
 }

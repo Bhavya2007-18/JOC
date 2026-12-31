@@ -1,67 +1,58 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import { connectWebSocket, disconnectWebSocket } from './lib/websocket';
-import { Layout } from './components/Layout';
-import { Dashboard } from './pages/Dashboard';
-import { System } from './pages/System';
-import { Storage } from './pages/Storage';
-import { Tweaks } from './pages/Tweaks';
-import { History } from './pages/History';
-import { ProtocolReport } from './pages/ProtocolReport';
-import { Security } from './pages/Security';
-import { Cognition } from './pages/Cognition';
-import Report from './pages/Report';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { autonomyApi, intelligenceApi, systemApi } from './api/client';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { systemApi } from './api/client';
+import { Layout } from './components/Layout';
+import { connectWebSocket, disconnectWebSocket } from './lib/websocket';
+import { History } from './pages/History';
+import { Insights } from './pages/Insights';
+import { Overview } from './pages/Overview';
+import { Processes } from './pages/Processes';
+import { Security } from './pages/Security';
+import { Storage } from './pages/Storage';
+import { StressTest } from './pages/StressTest';
+import { Tweaks } from './pages/Tweaks';
 import useSystemStore from './store/useSystemStore';
 
-function App() {
-  const setStoreState = useSystemStore((state) => state.setState);
+/** Fill the screen from one request each, without waiting for the first live update. */
+function loadInitialState() {
+  const { setState, setIntelligence, setRecent } = useSystemStore.getState();
+  const ignore = () => {}; // the live connection brings the same data
+  intelligenceApi.getFull().then(({ data }) => setIntelligence(data)).catch(ignore);
+  systemApi.getUsage(5).then(({ data }) => setRecent(data.points)).catch(ignore);
+  autonomyApi.getStatus().then(({ data }) => setState({ autopilot: Boolean(data.enabled), autopilotPractice: data.practice !== false })).catch(ignore);
+  systemApi.getMode().then(({ data }) => data.mode && setState({ mode: String(data.mode).toLowerCase() })).catch(ignore);
+}
 
+export default function App() {
   useEffect(() => {
+    loadInitialState();
     connectWebSocket();
-    return () => {
-      disconnectWebSocket();
-    };
+    return disconnectWebSocket;
   }, []);
 
-  useEffect(() => {
-    let mounted = true;
-    Promise.allSettled([
-      systemApi.getThermalState(),
-      systemApi.getThermalPrediction(),
-    ]).then((results) => {
-      if (!mounted) return;
-      const thermal =
-        results[0].status === 'fulfilled' ? results[0].value?.data || null : null;
-      const thermalPrediction =
-        results[1].status === 'fulfilled' ? results[1].value?.data || null : null;
-      setStoreState({ thermal, thermalPrediction });
-    });
-    return () => {
-      mounted = false;
-    };
-  }, [setStoreState]);
-
   return (
-    <Router>
+    <BrowserRouter>
       <ErrorBoundary>
         <Routes>
-          <Route path="/" element={<Layout />}>
-            <Route index element={<Dashboard />} />
-            <Route path="system" element={<System />} />
-            <Route path="storage" element={<Storage />} />
+          <Route element={<Layout />}>
+            <Route index element={<Overview />} />
+            <Route path="processes" element={<Processes />} />
             <Route path="tweaks" element={<Tweaks />} />
-            <Route path="history" element={<History />} />
-            <Route path="report" element={<ProtocolReport />} />
+            <Route path="storage" element={<Storage />} />
             <Route path="security" element={<Security />} />
-            <Route path="intelligence" element={<Cognition />} />
-            <Route path="session-report" element={<Report />} />
+            <Route path="insights" element={<Insights />} />
+            <Route path="stress-test" element={<StressTest />} />
+            <Route path="history" element={<History />} />
+            {/* Addresses from before the redesign */}
+            <Route path="system" element={<Navigate to="/processes" replace />} />
+            <Route path="intelligence" element={<Navigate to="/insights" replace />} />
+            <Route path="session-report" element={<Navigate to="/insights" replace />} />
+            <Route path="report" element={<Navigate to="/tweaks" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
       </ErrorBoundary>
-    </Router>
+    </BrowserRouter>
   );
 }
-
-export default App;

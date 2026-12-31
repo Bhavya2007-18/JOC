@@ -1,191 +1,132 @@
-import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { NavLink, Outlet } from 'react-router-dom';
-import {
-  LayoutDashboard,
-  Activity,
-  HardDrive,
-  Settings2,
-  History,
-  Terminal,
-  Shield,
-  BrainCircuit,
-  FileText,
-  Minus,
-  XOctagon,
-  XCircle
-} from 'lucide-react';
-import { cn } from '../utils/cn';
-import { SystemModeProvider } from '../context/SystemModeContext';
-import { DynamicBackground } from './DynamicBackground/DynamicBackground';
+import React, { useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Monitor, Moon, Search, Sun } from 'lucide-react';
+import { PAGES } from '../lib/navigation';
+import { useTheme } from '../hooks/useTheme';
 import useSystemStore from '../store/useSystemStore';
+import { cn } from '../utils/cn';
+import { CommandPalette } from './CommandPalette';
+import { ConfirmDialog } from './ConfirmDialog';
+import { ModeSwitch } from './ModeSwitch';
+import { Toasts } from './Toasts';
+import { TweakDialog } from './TweakDialog';
 
-const navSpring = { type: "spring", stiffness: 400, damping: 30 };
+const ROW = 38; // height of a navigation item plus its gap
 
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard, isLive: true },
-  { name: 'System', href: '/system', icon: Activity },
-  { name: 'Storage', href: '/storage', icon: HardDrive },
-  { name: 'Tweaks', href: '/tweaks', icon: Settings2 },
-  { name: 'Security', href: '/security', icon: Shield },
-  { name: 'Intelligence', href: '/intelligence', icon: BrainCircuit },
-  { name: 'History', href: '/history', icon: History },
-  { name: 'Report', href: '/session-report', icon: FileText },
+const THEMES = [
+  { id: 'system', name: 'Match Windows', icon: Monitor },
+  { id: 'light', name: 'Light', icon: Sun },
+  { id: 'dark', name: 'Dark', icon: Moon },
 ];
 
+function Logo() {
+  return (
+    <svg viewBox="0 0 64 64" className="size-7" aria-hidden>
+      <path d="M32 5 55.400 18.500v27L32 59 8.600 45.500v-27z" fill="none" stroke="var(--accent)" strokeWidth="5" strokeLinejoin="round" />
+      <path d="M32 20 42.400 26v12L32 44l-10.400-6V26z" fill="var(--accent)" />
+    </svg>
+  );
+}
+
 export function Layout() {
-  // Fix: Initialize the 'time' state
-  const [time, setTime] = useState(new Date().toLocaleTimeString());
   const connected = useSystemStore((state) => state.connected);
-  const hostLabel = import.meta.env.DEV
-    ? 'localhost:8000'
-    : (typeof window !== 'undefined' ? window.location.host : '127.0.0.1:8000');
+  const everConnected = useSystemStore((state) => state.intelligence !== null);
+  const [palette, setPalette] = useState(false);
+  const { theme, setTheme } = useTheme();
+  const { pathname } = useLocation();
+  const main = useRef(null);
+  const current = PAGES.findIndex((page) => page.path === pathname);
 
-  const handleMinimize = () => {
-    window.pywebview?.api?.minimize?.();
-  };
-  const handleToggleMaximize = () => {
-    window.pywebview?.api?.toggle_maximize?.();
-  };
-  const handleCloseWindow = () => {
-    if (window.pywebview?.api?.close) {
-      window.pywebview.api.close();
-    } else {
-      window.close();
-    }
-  };
-
-  // Fix: Set up the interval to update the clock every second
   useEffect(() => {
-    const timer = setInterval(() => {
-      setTime(new Date().toLocaleTimeString());
-    }, 1000);
-    return () => clearInterval(timer);
+    main.current?.scrollTo?.(0, 0);
+  }, [pathname]);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        // Another dialog is waiting for an answer.
+        if (!document.querySelector('dialog[open]')) setPalette(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   return (
-    <SystemModeProvider>
-      <div className="relative flex h-screen text-slate-300 overflow-hidden p-4 gap-4 bg-[#080B12]">
-        <DynamicBackground />
-
-        {/* Sidebar - Clean Engineering Panel */}
-        <aside className="relative w-72 rounded-xl bg-zinc-900/80 backdrop-blur-xl flex flex-col z-30 overflow-hidden border border-white/5 shadow-2xl">
-          {/* Top Logo Area */}
-          <div className="p-8 border-b border-white/5">
-            <div className="flex items-center gap-4">
-              {/* Custom Hexagon SVG */}
-              <svg width="40" height="40" viewBox="0 0 100 100" className="drop-shadow-[0_0_12px_rgba(0,229,255,0.4)]">
-                <path
-                  d="M50 5 L90 27.5 L90 72.5 L50 95 L10 72.5 L10 27.5 Z"
-                  fill="none"
-                  stroke="#00E5FF"
-                  strokeWidth="6"
-                />
-                <path d="M50 25 L70 37.5 L70 62.5 L50 75 L30 62.5 L30 37.5 Z" fill="#00E5FF" />
-              </svg>
-              <div>
-                <h1 className="text-4xl font-extrabold text-white leading-none tracking-tight">JOC</h1>
-              </div>
-            </div>
-          </div>
-
-          {/* Navigation */}
-          <nav className="mt-8 flex-1 space-y-2">
-            {navigation.map((item) => (
-              <motion.div
-                key={item.name}
-                whileHover={{ x: 4 }}
-                transition={navSpring}
-              >
-                <NavLink
-                  to={item.href}
-                  className={({ isActive }) =>
-                    cn(
-                      'group relative flex items-center px-8 py-5 text-[11px] font-bold uppercase tracking-widest transition-all duration-300',
-                      isActive
-                        ? 'bg-accent-blue/5 text-accent-blue border-r-4 border-accent-blue'
-                        : 'text-slate-500 hover:text-white border-r-4 border-transparent'
-                    )
-                  }
-                >
-                  <item.icon className={cn('mr-4 h-5 w-5 transition-colors', 'group-hover:text-accent-blue')} />
-                  <span className="flex-1">{item.name}</span>
-
-                  {item.isLive && (
-                    <div className="flex items-center gap-2 px-2 py-0.5 rounded bg-red-500/10 border border-red-500/20">
-                      <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse shadow-[0_0_5px_red]" />
-                      <span className="text-[8px] text-red-500 font-bold tracking-widest uppercase">Live</span>
-                    </div>
-                  )}
-                </NavLink>
-              </motion.div>
-            ))}
-          </nav>
-
-          {/* Bottom Status Panel */}
-          <div className="p-6 bg-black/40 border-t border-white/5">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className={cn(
-                    "h-2 w-2 rounded-full",
-                    connected ? "bg-[#00FF94] shadow-[0_0_10px_#00FF94]" : "bg-amber-400 animate-pulse"
-                  )} />
-                  <span className={cn(
-                    "text-[10px] font-bold tracking-widest uppercase",
-                    connected ? "text-[#00FF94]" : "text-amber-400"
-                  )}>
-                    {connected ? "System Connected" : "Reconnecting..."}
-                  </span>
-                </div>
-                <Terminal className="h-3 w-3 text-slate-600" />
-              </div>
-
-              <div className="p-3 bg-zinc-950/50 rounded-lg border border-white/5">
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-[8px] text-slate-500 uppercase font-bold tracking-widest">Host Proxy</span>
-                  <span className="text-[9px] text-slate-400 font-medium">{hostLabel}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[8px] text-slate-500 uppercase font-bold tracking-widest">Node Time</span>
-                  <span className="text-[9px] text-accent-blue tabular-nums font-bold uppercase">
-                    {time}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        {/* Main Content Area */}
-        <div className="flex-1 flex flex-col gap-4 min-w-0">
-          {/* Desktop Window Title Bar */}
-          <header className="pywebview-drag-region h-12 rounded-xl bg-zinc-900/60 backdrop-blur-xl border border-white/5 flex items-center justify-between px-8 select-none">
-            <div className="flex items-center gap-3">
-              <div className="h-1.5 w-1.5 rounded-full bg-accent-blue shadow-[0_0_8px_rgba(0,229,255,0.4)]" />
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">JOC Sentinel</span>
-            </div>
-            <div className="flex items-center gap-4">
-              <button type="button" onClick={handleMinimize} title="Minimize" className="p-1 text-slate-600 hover:text-[#00E5FF] cursor-pointer transition-colors">
-                <Minus className="h-3 w-3" />
-              </button>
-              <button type="button" onClick={handleToggleMaximize} title="Maximize / Restore" className="p-1 text-slate-600 hover:text-[#00E5FF] cursor-pointer transition-colors">
-                <XOctagon className="h-2.5 w-2.5" />
-              </button>
-              <button type="button" onClick={handleCloseWindow} title="Close" className="p-1 text-slate-600 hover:text-[#FF3D57] cursor-pointer transition-colors">
-                <XCircle className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </header>
-
-          {/* Dynamic Content */}
-          <main className="flex-1 bg-black/20 rounded-2xl overflow-y-auto p-8 scrollbar-thin">
-            <div className="mx-auto max-w-7xl">
-              <Outlet />
-            </div>
-          </main>
+    <div className="grid h-screen grid-cols-[228px_minmax(0,1fr)] bg-bg">
+      <aside className="flex min-h-0 flex-col overflow-y-auto px-3 pt-5 pb-4">
+        <div className="flex items-center gap-2.5 px-2.5">
+          <Logo />
+          <span className="numeral text-xl">JOC</span>
         </div>
-      </div>
-    </SystemModeProvider>
+
+        <button
+          type="button"
+          onClick={() => setPalette(true)}
+          className="mt-5 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-line px-2.5 text-[13px] text-muted transition-colors hover:border-line-strong hover:text-text"
+        >
+          <Search className="size-4" aria-hidden />
+          <span className="flex-1 text-left">Find anything</span>
+          <kbd className="font-sans text-xs text-faint">Ctrl K</kbd>
+        </button>
+
+        <nav aria-label="Main" className="relative mt-4 flex flex-1 flex-col gap-0.5">
+          <span aria-hidden className={cn('absolute top-0 left-0 h-9 w-full rounded-lg bg-hover transition-[transform,opacity] duration-300 ease-out', current < 0 && 'opacity-0')} style={{ transform: `translateY(${Math.max(0, current) * ROW}px)` }}>
+            <span className="absolute inset-y-2.5 left-0 w-[3px] rounded-full bg-accent" />
+          </span>
+          {PAGES.map((page) => (
+            <NavLink
+              key={page.path}
+              to={page.path}
+              end={page.path === '/'}
+              className={({ isActive }) =>
+                cn('relative flex h-9 shrink-0 items-center gap-3 rounded-lg px-3 font-medium transition-colors', isActive ? 'text-text [&>svg]:text-accent' : 'text-muted hover:text-text')
+              }
+            >
+              <page.icon className="size-[18px]" aria-hidden />
+              {page.name}
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="mt-6 px-1">
+          <ModeSwitch />
+          <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
+            <span className="flex items-center gap-2 text-[13px] text-muted">
+              <span className={cn('size-2 rounded-full', connected ? 'bg-good' : 'bg-warn')} />
+              {connected ? 'Live' : everConnected ? 'Reconnecting' : 'Connecting'}
+            </span>
+            <div role="radiogroup" aria-label="Theme" className="flex">
+              {THEMES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === item.id}
+                  aria-label={item.name}
+                  title={item.name}
+                  onClick={() => setTheme(item.id)}
+                  className={cn('grid size-7 place-items-center rounded-md transition-colors', theme === item.id ? 'bg-hover text-text' : 'text-faint hover:text-text')}
+                >
+                  <item.icon className="size-3.5" aria-hidden />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <main ref={main} className={cn('min-h-0 overflow-y-auto border-l border-line bg-panel', pathname === '/' && 'snap-y snap-proximity')}>
+        <div key={pathname} className="page-enter">
+          <Outlet />
+        </div>
+      </main>
+
+      {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      <TweakDialog />
+      <ConfirmDialog />
+      <Toasts />
+    </div>
   );
 }

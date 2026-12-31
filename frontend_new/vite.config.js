@@ -1,3 +1,4 @@
+import process from 'node:process'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -13,13 +14,13 @@ export default defineConfig({
     tailwindcss(),
     ...(!isDesktopBuild ? [VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'JOC Sentinel Engine',
+        name: 'JOC',
         short_name: 'JOC',
-        description: 'Intelligent system optimization assistant',
-        theme_color: '#0d0e12',
-        background_color: '#0d0e12',
+        description: 'See how your PC is doing and keep it fast',
+        theme_color: '#07191d',
+        background_color: '#07191d',
         display: 'standalone',
         icons: [
           {
@@ -42,4 +43,7 @@ export default defineConfig({
       }
     })] : [])
   ],
+  test: {
+    environment: 'jsdom',
+  },
 })

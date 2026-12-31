@@ -1,122 +1,206 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap');
 @import "tailwindcss";
+@import "@fontsource-variable/mona-sans/wdth.css";
 
-@theme {
-  --color-cyber-bg: #080B12;
-  --color-cyber-cyan: #00E5FF;
-  --color-cyber-amber: #FFB300;
-  --color-cyber-danger: #FF3D57;
-  --color-slate-950: #0507oa;
-  --color-slate-900: #080B12;
+/*
+ * Petrol and paper. Two colours carry the story everywhere: coral is a problem (--hot),
+ * mint is the way out (--cool). --bg and --text of each theme are repeated in
+ * backend/desktop_app.py (title bar).
+ */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #07191d;
+  --panel: #0b2227;
+  --raised: #123037;
+  --hover: #163840;
+  --line: #1d4047;
+  --line-strong: #36606a;
+  --text: #f2efe6;
+  --muted: #a9bcb9;
+  --faint: #8ba19f;
+  --good: #62d49b;
+  --warn: #f0cd5e;
+  --bad: #ff8f78;
+  --cpu: #3d9be9;
+  --mem: #e0709a;
+  --track: #18383f;
+  --accent: #58e0c0;
+  --accent-ink: #04231c;
+  --hot: #ff6f52;
+  --cool: #45dcb8;
+  --block: #3c7079;
+  --block-1: #7eb3b6;
+  --block-2: #5c949a;
+  --block-3: #487f87;
+  --block-free: #2b535b;
+  --shadow: 0 24px 64px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.35);
 }
 
-:root {
-  --bg-primary: #080B12;
-  --bg-secondary: #0A0E17;
-  --bg-panel: rgba(8, 11, 18, 0.9);
-  
-  /* Cyber Terminal Glows - Refined */
-  --shadow-nm-flat: 0 4px 24px rgba(0, 0, 0, 0.4);
-  --shadow-nm-inset: inset 0 2px 10px rgba(0, 0, 0, 0.2);
-  
-  /* Accent Colors */
-  --color-accent-blue: #00E5FF;
-  --color-accent-cyan: #00E5FF;
-  --color-accent-warning: #FFB300;
-  --color-accent-danger: #FF3D57;
-  --color-accent-emerald: #00FF94;
-  
-  /* Border Definition */
-  --border-cyber: 1px solid rgba(255, 255, 255, 0.05);
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #e2ebe8;
+  --panel: #f8fbf9;
+  --raised: #ffffff;
+  --hover: #ebf3f0;
+  --line: #d3dfdc;
+  --line-strong: #a9bdb9;
+  --text: #0c2429;
+  --muted: #435b5e;
+  --faint: #526669;
+  --good: #17734a;
+  --warn: #7a5a00;
+  --bad: #b5351c;
+  --cpu: #1b78bf;
+  --mem: #bf3f73;
+  --track: #dbe7e3;
+  --accent: #08735f;
+  --accent-ink: #ffffff;
+  --hot: #ee5a3c;
+  --cool: #16b795;
+  --block: #9dbdbb;
+  --block-1: #4f8587;
+  --block-2: #739fa0;
+  --block-3: #8fb2b1;
+  --block-free: #b4c9c5;
+  --shadow: 0 24px 64px rgb(12 50 56 / 0.2), 0 2px 8px rgb(12 50 56 / 0.1);
 }
 
-body {
-  background-color: var(--bg-primary);
-  color: #94A3B8;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  letter-spacing: -0.01em;
+/* The app takes on the selected mode. Smart is the default above. */
+[data-theme="dark"][data-mode="chill"] { --accent: #85c8ff; --accent-ink: #05233a; }
+[data-theme="dark"][data-mode="beast"] { --accent: #ffb04a; --accent-ink: #331c00; }
+[data-theme="light"][data-mode="chill"] { --accent: #17659c; --accent-ink: #ffffff; }
+[data-theme="light"][data-mode="beast"] { --accent: #935000; --accent-ink: #ffffff; }
+
+@theme inline {
+  --font-sans: "Mona Sans Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-cpu: var(--cpu);
+  --color-mem: var(--mem);
+  --color-track: var(--track);
+  --color-hot: var(--hot);
+  --color-cool: var(--cool);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
 }
 
-h1, h2, h3, h4, h5, h6, .font-heading {
-  font-family: 'Outfit', sans-serif;
+@layer base {
+  html { font-size: 16px; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  h1, h2, h3 { font-weight: 600; text-wrap: balance; }
+  h1 { font-size: 40px; line-height: 1.06; font-stretch: 118%; letter-spacing: -0.025em; }
+  h2 { font-size: 17px; line-height: 1.3; font-stretch: 106%; }
+  h3 { font-size: 14px; line-height: 1.4; }
+  p { text-wrap: pretty; }
+  button, input { font: inherit; color: inherit; }
+  button:not(:disabled), label:has(input:not(:disabled)) { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+  * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+}
+
+@utility numeral {
+  font-stretch: 118%;
+  font-weight: 600;
   letter-spacing: -0.02em;
-  color: #FFFFFF;
 }
 
-/* Redefined Utilities for Cyberpunk Aesthetic */
-.nm-flat {
-  background: rgba(13, 17, 26, 0.6);
-  border: var(--border-cyber);
-  box-shadow: var(--shadow-nm-flat);
+/* The width and padding of an ordinary page. Scenes and the story go edge to edge. */
+@utility page {
+  margin-inline: auto;
+  max-width: 1180px;
+  padding: 36px 40px 56px;
 }
 
-.nm-inset {
-  background: rgba(5, 7, 12, 0.4);
-  border: 1px solid rgba(0, 229, 255, 0.1);
-  box-shadow: var(--shadow-nm-inset);
+@utility row-hover {
+  transition: background-color 120ms;
+  &:hover { background-color: var(--hover); }
 }
 
-.glass-card {
-  background: rgba(8, 11, 18, 0.7);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: var(--border-cyber);
-}
+dialog::backdrop { background: rgb(2 12 15 / 0.68); }
+[data-theme="light"] dialog::backdrop { background: rgb(12 50 56 / 0.35); }
 
-/* Mode Identity Filters */
-.mode-chill {
-  filter: saturate(0.7) contrast(0.95);
-  transition: filter 0.8s ease;
-}
-
-.mode-smart {
-  filter: saturate(1) contrast(1);
-  transition: filter 0.8s ease;
-}
-
-.mode-beast {
-  filter: saturate(1.3) contrast(1.1) brightness(1.1);
-  text-shadow: 0 0 8px rgba(0, 229, 255, 0.4);
-  animation: micro-flicker 0.2s infinite alternate ease-in-out;
-}
-
-.thermal-cool {
-  background: radial-gradient(circle at 20% 20%, rgba(59, 130, 246, 0.14), transparent 50%);
-}
-
-.thermal-warm {
-  background: radial-gradient(circle at 20% 20%, rgba(168, 85, 247, 0.16), transparent 55%);
-}
-
-.thermal-hot {
-  background: radial-gradient(circle at 20% 20%, rgba(249, 115, 22, 0.18), transparent 60%);
-}
-
-.thermal-critical {
-  background: radial-gradient(circle at 20% 20%, rgba(239, 68, 68, 0.22), transparent 65%);
-}
-
-@keyframes micro-flicker {
-  0% { opacity: 0.99; }
-  100% { opacity: 1; filter: saturate(1.4) brightness(1.2); }
-}
-
-@keyframes joc-thermal-shake {
-  0% { transform: translate(0, 0); }
-  25% { transform: translate(-0.5px, 0.5px); }
-  50% { transform: translate(0.5px, -0.5px); }
-  75% { transform: translate(-0.5px, -0.5px); }
-  100% { transform: translate(0.5px, 0.5px); }
-}
-
-.scrollbar-thin::-webkit-scrollbar {
-  width: 4px;
-}
-.scrollbar-thin::-webkit-scrollbar-track {
+/* One slider for the whole app. --fill is the filled share, set inline. */
+.slider {
+  appearance: none;
+  width: 100%;
+  height: 20px;
   background: transparent;
 }
-.scrollbar-thin::-webkit-scrollbar-thumb {
-  background: rgba(0, 229, 255, 0.2);
-  border-radius: 10px;
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--track) var(--fill));
+}
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 4px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.slider:disabled { opacity: 0.5; }
+
+/* The light in the room: coral while there is a problem, mint once there is a way out. */
+.glow {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 900ms ease;
+}
+.glow[data-on="true"] { opacity: 1; }
+.glow-hot { background: radial-gradient(60% 75% at 74% 52%, color-mix(in srgb, var(--hot) 24%, transparent), transparent 72%); }
+.glow-cool { background: radial-gradient(60% 75% at 74% 52%, color-mix(in srgb, var(--cool) 20%, transparent), transparent 72%); }
+
+/* A chapter steps forward line by line, and steps back when the next one takes over. */
+.chapter > * { transition: opacity 500ms ease, transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.chapter:not([data-active="true"]) > * { opacity: 0.12; transform: translateY(18px); }
+.chapter[data-active="true"] > :nth-child(2) { transition-delay: 90ms; }
+.chapter[data-active="true"] > :nth-child(3) { transition-delay: 180ms; }
+.chapter[data-active="true"] > :nth-child(n + 4) { transition-delay: 270ms; }
+
+.scene-label { position: absolute; top: 0; left: 0; pointer-events: none; will-change: transform; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-enter { animation: rise 320ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .chart-reveal { animation: reveal 1100ms cubic-bezier(0.3, 0.7, 0.2, 1); transform-origin: left; }
+  .live-ring { animation: ring 1.6s ease-out 2; /* not forever: each frame repaints the chart */ transform-box: fill-box; transform-origin: center; }
+  .chapter-run { animation: reveal linear both; }
+  .bar-in { animation: reveal 700ms cubic-bezier(0.2, 0.8, 0.2, 1); transform-origin: left; }
+  dialog[open] { animation: rise 180ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+  dialog[open]::backdrop { animation: fade 180ms ease-out; }
+  .toast { animation: rise 200ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .dial-now { animation: tick 500ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .indeterminate { animation: slide 1.4s ease-in-out infinite; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes reveal { from { transform: scaleX(0); } }
+@keyframes ring { from { opacity: 0.55; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
+@keyframes tick { from { opacity: 0; } }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(350%); } }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-duration: 0ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important; }
+  .spin { animation: none !important; }
 }

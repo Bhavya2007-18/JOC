@@ -1,342 +1,126 @@
-import React, { useState, useEffect } from 'react';
-import { systemApi, intelligenceApi, autonomyApi } from '../api/client';
-import { Card } from '../components/Card';
-import { Button } from '../components/Button';
-import { useSimulation } from '../hooks/useSimulation';
-import { 
-  History as HistoryIcon, 
-  RotateCcw, 
-  CheckCircle2, 
-  Clock, 
-  AlertTriangle,
-  Calendar,
-  Terminal,
-  Activity,
-  FileText,
-  BrainCircuit,
-  Database
-} from 'lucide-react';
-import { motion as Motion, AnimatePresence } from 'framer-motion';
-import { cn } from '../utils/cn';
+import React, { useState } from 'react';
+import { Undo2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { autonomyApi, systemApi } from '../api/client';
+import { EventList } from '../components/EventList';
+import { Button, Empty, LoadError, Loading, PageHeader, Segmented, Tag, ToneIcon } from '../components/ui';
+import { useFetch } from '../hooks/useFetch';
+import { undoAction } from '../lib/actions';
+import { appName, formatWhen, humanize } from '../lib/format';
+import { describeChange } from '../lib/changes';
+import useSystemStore from '../store/useSystemStore';
+import { fromTimeline, mergeEvents } from '../utils/events';
+
+const VIEWS = [
+  { id: 'changes', name: 'Changes' },
+  { id: 'autopilot', name: 'Autopilot' },
+  { id: 'activity', name: 'Activity' },
+];
+function Changes() {
+  const { data, error, refresh } = useFetch(() => systemApi.getActionHistory(), { interval: 10000 });
+  const [undoing, setUndoing] = useState(null);
+  if (error && !data) return <LoadError onRetry={refresh}>The history could not be loaded.</LoadError>;
+  if (!data) return <Loading>Loading changes</Loading>;
+  // Previews changed nothing, so they are not history.
+  const changes = (data.actions || []).filter(({ result }) => !result?.simulated && !result?.dry_run).sort((a, b) => b.timestamp - a.timestamp);
+  const undone = new Set(changes.map((change) => change.parameters?.reverted_action_id).filter(Boolean));
+  if (!changes.length) return <Empty title="No changes yet">Every tweak, clean-up and closed app is listed here, with undo where Windows allows it.</Empty>;
+
+  const undo = async (id) => {
+    setUndoing(id);
+    await undoAction(id);
+    await refresh();
+    setUndoing(null);
+  };
+  return (
+    <ul className="divide-y divide-line rounded-xl border border-line">
+      {changes.map((change) => {
+        const failed = ['failed', 'error', 'blocked'].includes(change.status) || Boolean(change.result?.error);
+        const reverted = undone.has(change.id);
+        const isMode = /^system_mode_/.test(change.target); // changed back with the mode switch
+        const title = describeChange({ ...change, name: change.result?.name, operation: change.parameters?.action, undo: Boolean(change.parameters?.reverted_action_id) });
+        const text = /^system_mode_/.test(change.target) ? null : change.result?.error || change.result?.summary || change.result?.message;
+        return (
+          <li key={change.id} className="flex items-start gap-4 px-5 py-3.5">
+            <ToneIcon tone={failed ? 'bad' : change.status === 'partial' ? 'warn' : 'good'} className="mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm">{title}{failed && ': did not work'}</h2>
+              {text && <p className="text-[13px] break-words text-muted">{text}</p>}
+              <time className="text-[13px] text-faint">{formatWhen(change.timestamp)}</time>
+            </div>
+            {reverted && <Tag>Undone</Tag>}
+            {change.reversible && !failed && !reverted && !isMode && (
+              <Button size="sm" icon={Undo2} loading={undoing === change.id} disabled={undoing !== null} onClick={() => undo(change.id)}>Undo</Button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const DECISION = {
+  throttle_process: 'Lowered the priority of', preemptive_throttle: 'Lowered the priority of', kill_process: 'Closed', suspend_process: 'Paused',
+  clear_cache: 'Cleared temporary files', reduce_io: 'Reduced drive use of', rate_limit: 'Limited',
+};
+
+function Autopilot() {
+  const enabled = useSystemStore((state) => state.autopilot);
+  const practice = useSystemStore((state) => state.autopilotPractice);
+  const { data, error, refresh } = useFetch(() => autonomyApi.getAuditHistory(200), { interval: 10000 });
+  if (error && !data) return <LoadError onRetry={refresh}>Autopilot’s decisions could not be loaded.</LoadError>;
+  if (!data) return <Loading>Loading decisions</Loading>;
+  const audit = data.audit || [];
+  const acted = audit.filter((entry) => entry.decision && entry.decision.action !== 'no_action').sort((a, b) => b.timestamp - a.timestamp);
+  const last = audit.reduce((latest, entry) => Math.max(latest, entry.timestamp), 0);
+  return (
+    <>
+      <p className="mb-4 text-muted">
+        {audit.length ? `Checked ${audit.length === 200 ? 'at least 200' : audit.length} times since JOC started and acted ${acted.length === 1 ? 'once' : `${acted.length} times`}. Last check at ${formatWhen(last)}.` : enabled ? 'Autopilot is on and waiting for its first check.' : 'Autopilot is off.'}
+        {practice && ' It only practises: it notes what it would do and changes nothing.'}
+      </p>
+      {!acted.length ? <Empty title="Autopilot has not changed anything">It acts only when it is confident that something is wrong.</Empty> : (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {acted.map((entry) => {
+            const simulated = entry.action?.status === 'simulated';
+            const failed = ['failed', 'error', 'blocked', 'skipped'].includes(entry.action?.status);
+            return (
+              <li key={entry.timestamp} className="flex items-start gap-4 px-5 py-3.5">
+                <ToneIcon tone={failed ? 'warn' : 'good'} className="mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-sm">{DECISION[entry.decision.action] || humanize(entry.decision.action)} {entry.decision.target && entry.decision.action !== 'clear_cache' ? appName(entry.decision.target) : ''}{simulated && ' (practice run)'}</h2>
+                  <p className="text-[13px] text-muted">{entry.action?.message || (failed ? 'This was not carried out.' : `Processor ${Math.round(entry.state_snapshot.cpu)}%, memory ${Math.round(entry.state_snapshot.ram)}% at the time.`)}</p>
+                </div>
+                <time className="text-[13px] text-faint">{formatWhen(entry.timestamp)}</time>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function Activity() {
+  const local = useSystemStore((state) => state.events);
+  const { data, error, refresh } = useFetch(() => systemApi.getTimeline(100), { interval: 10000 });
+  if (error && !data) return <LoadError onRetry={refresh}>Activity could not be loaded.</LoadError>;
+  if (!data) return <Loading>Loading activity</Loading>;
+  return <EventList events={mergeEvents(local, (data.events || []).map(fromTimeline))} />;
+}
 
 export function History() {
-  const [reverting, setReverting] = useState({});
-  const [status, setStatus] = useState(null);
-  const { history: simHistory, fetchHistory: fetchSimHistory } = useSimulation();
-  const [activeTab, setActiveTab] = useState('actions');
-
-  const [history, setHistory] = useState([]);
-  const [behavior, setBehavior] = useState(null);
-  const [autonomyLog, setAutonomyLog] = useState([]);
-
-  useEffect(() => {
-    let mounted = true;
-    autonomyApi.getAuditHistory().then((res) => {
-      if (mounted) setAutonomyLog(res.data?.audit || []);
-    }).catch(() => {});
-    return () => { mounted = false; };
-  }, []);
-
-  useEffect(() => {
-    let mounted = true;
-    systemApi.getActionHistory().then((res) => {
-      if (!mounted) return;
-      const actions = (res.data?.actions || []).map((a) => ({
-        id: a.id,
-        action: a.action,
-        target: a.target,
-        timestamp: new Date(a.timestamp * 1000).toLocaleString(),
-        status: a.status,
-        revertible: a.reversible,
-      }));
-      setHistory(actions);
-    }).catch(() => {});
-    return () => { mounted = false; };
-  }, []);
-
-  useEffect(() => {
-    fetchSimHistory();
-  }, [fetchSimHistory]);
-
-  useEffect(() => {
-    let mounted = true;
-    intelligenceApi.safePatterns(1440).then((res) => {
-      if (!mounted || res.status !== 'success') return;
-      const data = res.data;
-      setBehavior({
-        avgCpu: data.average_cpu_percent,
-        avgMem: data.average_memory_percent,
-        peakHours: data.peak_hours || [],
-      });
-    });
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  const handleRevert = async (actionId) => {
-    setReverting(prev => ({ ...prev, [actionId]: true }));
-    setStatus(null);
-    try {
-      const response = await systemApi.revertAction(actionId);
-      setStatus({ 
-        type: 'success', 
-        message: response.data.message || `PROTOCOL_REVERTED: State restored for ${actionId}` 
-      });
-    } catch (err) {
-      setStatus({ 
-        type: 'error', 
-        message: `LINK_FAILURE: Could not initiate state reversal.` 
-      });
-      console.error(err);
-    } finally {
-      setReverting(prev => ({ ...prev, [actionId]: false }));
-    }
-  };
-
-  const tabs = [
-    { id: 'actions', label: 'System Protocols', icon: Activity },
-    { id: 'simulations', label: 'Engagement History', icon: Terminal },
-    { id: 'autonomy', label: 'Autonomy Audit', icon: BrainCircuit },
-  ];
-
+  const [params, setParams] = useSearchParams();
+  const view = VIEWS.some((item) => item.id === params.get('view')) ? params.get('view') : 'changes';
   return (
-    <div className="space-y-10 pb-20">
-      <header className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-4xl font-black tracking-tighter text-white uppercase italic">Operation Logs</h1>
-          <p className="mt-2 text-slate-400 font-mono text-sm tracking-widest uppercase opacity-70">Decoded Audit Trail // State Mutation Record</p>
-        </div>
-      </header>
-
-      {behavior && (
-        <div className="nm-flat bg-slate-900 border border-accent-blue/20 rounded-[2.5rem] p-10 flex flex-col md:flex-row items-center justify-between gap-10 shadow-[0_0_30px_rgba(59,130,246,0.1)] relative overflow-hidden group hover:nm-convex transition-all duration-500">
-          <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-             <BrainCircuit className="h-40 w-40 text-accent-blue" />
-          </div>
-          <div className="relative z-10 flex flex-col md:flex-row items-center gap-10 text-center md:text-left">
-            <div className="nm-inset p-6 rounded-[2rem] bg-slate-950">
-               <Activity className="h-10 w-10 text-accent-blue drop-shadow-[0_0_8px_#3b82f6]" />
-            </div>
-            <div>
-              <h2 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em] mb-4">Baseline Behavior Analysis</h2>
-              <p className="text-xl font-bold text-white tracking-tight leading-relaxed max-w-xl italic">
-                Telemetry verify baseline at <span className="text-accent-blue font-mono">{behavior.avgCpu?.toFixed(1) ?? 0}%</span> CPU and <span className="text-purple-400 font-mono">{behavior.avgMem?.toFixed(1) ?? 0}%</span> RAM.
-              </p>
-            </div>
-          </div>
-          {behavior.peakHours.length > 0 && (
-            <div className="relative z-10 nm-inset p-6 rounded-3xl bg-slate-950/50 flex flex-col items-center">
-              <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Peak Hours</span>
-              <div className="text-2xl font-black text-white font-mono">
-                {behavior.peakHours[0].hour}:00
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tab Navigation */}
-      <div className="flex p-2 nm-inset bg-slate-900 border border-slate-800 rounded-3xl w-fit">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={cn(
-               'flex items-center gap-4 px-8 py-3 rounded-2xl text-[10px] font-black uppercase tracking-[0.3em] transition-all duration-300',
-               activeTab === tab.id 
-                 ? 'nm-convex text-accent-blue bg-slate-800' 
-                 : 'text-slate-500 hover:text-slate-300'
-            )}
-          >
-            <tab.icon className="h-4 w-4" />
-            {tab.label}
-          </button>
-        ))}
+    <div className="page">
+      <PageHeader title="History">What changed on this PC, who decided it, and how to take it back.</PageHeader>
+      <Segmented label="View" className="mt-7" options={VIEWS} value={view} onChange={(next) => setParams({ view: next }, { replace: true })} />
+      <div className="mt-6">
+        {view === 'changes' && <Changes />}
+        {view === 'autopilot' && <Autopilot />}
+        {view === 'activity' && <Activity />}
       </div>
-
-      {status && (
-        <Motion.div 
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={cn(
-            "flex items-center gap-6 rounded-3xl p-8 font-black uppercase tracking-[0.2em] italic",
-            status.type === 'success' ? 'nm-flat bg-emerald-950/20 text-emerald-400 border border-emerald-900/30 font-mono' : 'nm-flat bg-red-950/20 text-red-400 border border-red-900/30 font-mono'
-          )}
-        >
-          {status.type === 'success' ? <CheckCircle2 className="h-8 w-8" /> : <AlertTriangle className="h-8 w-8" />}
-          <p className="text-lg">{status.message}</p>
-        </Motion.div>
-      )}
-
-      <AnimatePresence mode="wait">
-        {activeTab === 'actions' && (
-          <Motion.div
-            key="actions"
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.02 }}
-          >
-            <Card title="Protocol Record" icon={Database} className="border-t-2 border-accent-blue">
-              <div className="mt-8 overflow-hidden rounded-[2rem] nm-inset bg-slate-950 border border-slate-900">
-                <table className="w-full text-left border-collapse">
-                  <thead className="bg-slate-900 border-b border-slate-800">
-                    <tr>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Mutation Protocol</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Target ID</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Temporal Marker</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest text-right">Intervention</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/50">
-                    {history.map((item) => (
-                      <tr key={item.id} className="group hover:bg-slate-900/30 transition-all duration-300">
-                        <td className="px-8 py-5">
-                          <div className="flex items-center gap-4">
-                            <div className="nm-flat h-10 w-10 rounded-xl bg-slate-900 flex items-center justify-center text-slate-500 group-hover:text-accent-blue transition-all group-hover:nm-inset">
-                              <HistoryIcon className="h-5 w-5" />
-                            </div>
-                            <span className="font-black text-white text-sm uppercase tracking-tight italic">{item.action}</span>
-                          </div>
-                        </td>
-                        <td className="px-8 py-5">
-                          <span className="text-xs font-mono font-black text-slate-500 group-hover:text-accent-blue transition-colors">[{item.target}]</span>
-                        </td>
-                        <td className="px-8 py-5">
-                          <div className="flex flex-col gap-1">
-                            <span className="text-[10px] font-black text-white flex items-center gap-2 font-mono">
-                              <Calendar className="h-3 w-3 text-slate-600" />
-                              {item.timestamp.split(' ')[0]}
-                            </span>
-                            <span className="text-[9px] font-black text-slate-500 flex items-center gap-2 font-mono uppercase">
-                              <Clock className="h-3 w-3" />
-                              {item.timestamp.split(' ')[1]}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-8 py-5 text-right">
-                          {item.revertible && (
-                            <Button 
-                              size="sm" 
-                              variant="outline" 
-                              onClick={() => handleRevert(item.id)}
-                              isLoading={reverting[item.id]}
-                              className="px-6 h-10 nm-flat bg-slate-900 border-none rounded-xl text-[10px] font-black uppercase tracking-[0.2em] hover:text-white"
-                            >
-                              <RotateCcw className="mr-2 h-3.5 w-3.5" />
-                              Restore
-                            </Button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          </Motion.div>
-        )}
-        
-        {activeTab === 'simulations' && (
-          <Motion.div
-            key="simulations"
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.02 }}
-            className="grid grid-cols-1 lg:grid-cols-2 gap-10"
-          >
-            {simHistory.length > 0 ? (
-              simHistory.map((report, idx) => (
-                <Card key={idx} title={`SIM_CORE_RUN_${simHistory.length - idx}`} icon={Terminal} className="hover:nm-convex transition-all group">
-                   <div className="flex justify-between items-center mb-10 py-4 border-b border-slate-800">
-                      <div className="flex flex-col">
-                         <span className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em] mb-2">Protocol_Type</span>
-                         <span className="text-lg font-black text-white italic uppercase">{report.simulation_type}</span>
-                      </div>
-                      <div className="text-right nm-inset p-4 rounded-2xl bg-slate-950">
-                         <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Resilience</span>
-                         <div className={cn('text-2xl font-black font-mono',
-                           report.score >= 80 ? 'text-emerald-500' : report.score >= 50 ? 'text-amber-500' : 'text-red-500'
-                         )}>{report.score}</div>
-                      </div>
-                   </div>
-                   <div className="grid grid-cols-2 gap-6 mb-8">
-                      <div className="nm-inset p-4 rounded-2xl bg-slate-950/30 flex flex-col items-center">
-                         <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-2 text-center">ANOMALIES_DECODED</span>
-                         <span className="font-mono text-xl text-white font-black">{report.anomalies_detected.length}</span>
-                      </div>
-                      <div className="nm-inset p-4 rounded-2xl bg-slate-950/30 flex flex-col items-center">
-                         <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-2 text-center">NEURAL_RESPONSES</span>
-                         <span className="font-mono text-xl text-white font-black">{report.response_actions.length}</span>
-                      </div>
-                   </div>
-                   <Button variant="outline" size="md" className="w-full text-[10px] font-black uppercase tracking-[0.4em] nm-flat bg-slate-900 border-none rounded-xl h-12">
-                      <FileText className="h-4 w-4 mr-3 text-accent-blue" />
-                      View_Telemetry_Log
-                   </Button>
-                </Card>
-              ))
-            ) : (
-              <div className="col-span-2 py-32 text-center nm-flat bg-slate-900 rounded-[3rem] border border-slate-800 flex flex-col items-center">
-                 <div className="nm-inset p-10 rounded-full bg-slate-950 mb-10">
-                    <Terminal className="h-20 w-20 text-slate-700" />
-                 </div>
-                 <h3 className="text-4xl font-black text-white uppercase italic tracking-tighter">Engagement History Null</h3>
-                 <p className="mt-4 text-slate-500 font-mono text-sm uppercase tracking-[0.3em] max-w-md opacity-60">Run localized stress simulations to populate battle station logs.</p>
-              </div>
-            )}
-          </Motion.div>
-        )}
-
-        {activeTab === 'autonomy' && (
-          <Motion.div
-            key="autonomy"
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.02 }}
-          >
-            <Card title="Autonomy Audit Trail" icon={BrainCircuit} className="border-t-2 border-purple-500">
-              <div className="mt-8 overflow-hidden rounded-[2rem] nm-inset bg-slate-950 border border-slate-900">
-                <table className="w-full text-left border-collapse">
-                  <thead className="bg-slate-900 border-b border-slate-800">
-                    <tr>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Temporal Marker</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Event Subtype</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Description</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/50">
-                    {autonomyLog.map((logItem, idx) => (
-                      <tr key={idx} className="group hover:bg-slate-900/30 transition-all duration-300">
-                        <td className="px-8 py-5">
-                          <span className="text-[10px] font-black text-slate-400 font-mono">
-                            {logItem.timestamp ? new Date(logItem.timestamp * 1000).toLocaleString() : 'N/A'}
-                          </span>
-                        </td>
-                        <td className="px-8 py-5">
-                          <span className="text-[10px] font-black text-purple-400 nm-inset bg-purple-950/20 px-3 py-1.5 rounded-lg border border-purple-900/30 font-mono uppercase">
-                            {logItem.decision_type || logItem.event_type || 'SYS_EVENT'}
-                          </span>
-                        </td>
-                        <td className="px-8 py-5 text-xs text-slate-300">
-                          {logItem.action_taken || logItem.reasoning || JSON.stringify(logItem)}
-                        </td>
-                      </tr>
-                    ))}
-                    {autonomyLog.length === 0 && (
-                      <tr>
-                        <td colSpan="3" className="px-8 py-10 text-center text-slate-500 font-mono text-sm">
-                          No autonomy events recorded.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          </Motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
