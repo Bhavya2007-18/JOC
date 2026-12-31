@@ -527,6 +527,10 @@ def analyze():
 
     return {
         "summary": {
+            "network_bytes_per_sec": round(
+                float(getattr(snapshot, "net_bytes_sent_per_sec", 0) or 0)
+                + float(getattr(snapshot, "net_bytes_recv_per_sec", 0) or 0)
+            ),
             "cpu_percent": float(getattr(snapshot, "cpu_percent", 0) or 0),
             "memory_percent": float(getattr(snapshot, "memory_percent", 0) or 0),
             "disk_percent": float(getattr(snapshot, "disk_percent", 0) or 0),

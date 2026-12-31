@@ -27,10 +27,11 @@ class AutonomyOrchestrator:
         self.latest_output: Dict[str, Any] = {}
         self.pending_action: Optional[Dict[str, Any]] = None
 
-    def tick(self, intelligence: Dict[str, Any]) -> Dict[str, Any]:
+    def tick(self, intelligence: Dict[str, Any], force_dry_run: bool = False) -> Dict[str, Any]:
         """
         Executes one cycle of the autonomy loop.
         Called by the MonitorLoop after Stage 5 (XAI).
+        ``force_dry_run`` is set when the intelligence was injected for a demo.
         """
         if not intelligence.get("baseline", {}).get("window_fill", 0):
             # Check for warming up state
@@ -75,7 +76,7 @@ class AutonomyOrchestrator:
         
         # Phase 4: Inject synthetic thermal issues when state is HOT/CRITICAL
         thermal = intelligence.get("thermal", {})
-        if thermal.get("state") in ["HOT", "CRITICAL"]:
+        if thermal.get("state") in ["HOT", "CRITICAL"] and thermal.get("confidence") != "low":
             thermal_issue = {
                 "id": f"THERMAL_{thermal['state']}",
                 "category": "thermal",
@@ -111,7 +112,7 @@ class AutonomyOrchestrator:
             
             # Create a dedicated context for this autonomous action (respects JOC_DRY_RUN default)
             context = ExecutionContext.from_request(
-                dry_run=None,
+                dry_run=True if force_dry_run else None,
                 mode="autonomy"
             )
             exec_decision = dict(decision)

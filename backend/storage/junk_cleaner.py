@@ -1,28 +1,31 @@
 """Junk file detection helpers."""
 
-import os
+import time
 
 from .store_utils import bytes_to_human
 
 
-JUNK_EXTENSIONS = {".tmp", ".log", ".cache", ".bak"}
-JUNK_FOLDERS = ["/temp/", "/cache/", "/logs/"]
+JUNK_EXTENSIONS = {".tmp", ".log", ".cache"}
+# Folder names only count as junk inside AppData; "Documents/cache" is the user's own.
+JUNK_FOLDERS = ("/temp/", "/cache/")
+MIN_JUNK_AGE_SECONDS = 24 * 3600
 
 
 def get_junk_files(files: list) -> dict:
-	"""Return junk files and total reclaimable size."""
+	"""Return junk files untouched for a day and their total reclaimable size."""
+	newest_allowed = time.time() - MIN_JUNK_AGE_SECONDS
 	junk_files = []
 	total_junk_size = 0
 
 	for file_record in files:
+		if float(file_record.get("modified_time", 0.0) or 0.0) > newest_allowed:
+			continue
+
 		extension = str(file_record.get("extension", "")).lower()
-		file_path_lower = str(file_record.get("path_lower", str(file_record.get("path", "")).lower()))
-		normalized_path = "/" + os.path.normpath(file_path_lower).replace("\\", "/").strip("/") + "/"
+		path = str(file_record.get("path_lower") or file_record.get("path", "")).lower().replace("\\", "/")
+		in_app_temp = "/appdata/" in path and any(folder in path for folder in JUNK_FOLDERS)
 
-		is_junk_by_extension = extension in JUNK_EXTENSIONS
-		is_junk_by_path = any(folder in normalized_path for folder in JUNK_FOLDERS)
-
-		if not (is_junk_by_extension or is_junk_by_path):
+		if extension not in JUNK_EXTENSIONS and not in_app_temp:
 			continue
 
 		junk_files.append(file_record)

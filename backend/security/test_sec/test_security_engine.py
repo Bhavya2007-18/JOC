@@ -13,7 +13,16 @@ from security.sec_models import (
 from security.security_engine import analyze_security
 
 
+NETWORK_REPORT = {"total_connections": 0, "unknown_network_apps": []}
+
+
 class TestSecurityEngine(unittest.TestCase):
+    def setUp(self) -> None:
+        for target, value in (("analyze_network", NETWORK_REPORT), ("save_security_log", None)):
+            patcher = patch(f"security.security_engine.{target}", return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     @patch("security.security_engine.generate_recommendations")
     @patch("security.security_engine.calculate_risk")
     @patch("security.security_engine.detect_threats")
@@ -67,7 +76,7 @@ class TestSecurityEngine(unittest.TestCase):
         result = analyze_security()
 
         mock_get_processes.assert_called_once_with()
-        mock_detect_threats.assert_called_once_with(processes)
+        mock_detect_threats.assert_called_once_with(processes, network_report=NETWORK_REPORT)
         mock_calculate_risk.assert_called_once_with(threats)
         mock_generate_recommendations.assert_called_once_with(threats)
 
@@ -126,6 +135,7 @@ class TestSecurityEngine(unittest.TestCase):
                 "risk_level": "low",
                 "threats": [],
                 "recommendations": [],
+                "network": {"total_connections": 0, "unknown_network_apps": []},
             },
         )
 

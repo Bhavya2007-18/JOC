@@ -6,7 +6,7 @@ echo       JOC Sentinel Engine Installer
 echo ===========================================
 echo.
 
-set "SOURCE_EXE=%~dp0backend\dist\JOC.exe"
+set "SOURCE_EXE=%~dp0dist\JOC_Sentinel.exe"
 set "INSTALL_DIR=%LOCALAPPDATA%\Programs\JOC"
 set "TARGET_EXE=%INSTALL_DIR%\JOC.exe"
 :: Fix for Start Menu folder resolution in PowerShell
@@ -15,7 +15,7 @@ set "POWERSHELL_SCRIPT=$wshell = New-Object -ComObject WScript.Shell; $shortcut 
 if not exist "%SOURCE_EXE%" (
     echo ERROR: Could not find the executable!
     echo Looked for: %SOURCE_EXE%
-    echo Please ensure the project was built before installing.
+    echo Build it first with build_desktop.bat, then run this installer again.
     pause
     exit /b 1
 )

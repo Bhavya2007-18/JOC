@@ -46,6 +46,41 @@ from utils.logger import get_logger
 logger = get_logger("validation.integrity_engine")
 
 
+BASELINE_SECONDS = 3
+
+
+class LoadWatcher:
+    """Reads usage every second during a test and notes when JOC's detector reacts."""
+
+    def __init__(self, bridge: IntelligenceBridge) -> None:
+        self._bridge = bridge
+        self._stop = threading.Event()
+        self._started = time.time()
+        self.outputs: Dict[str, Any] = {"anomalies": [], "decisions": [], "anomaly_detected_at": None, "decision_made_at": None}
+        self._thread = threading.Thread(target=self._run, name="joc-load-watcher", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(1.0):
+            try:
+                append_log_entry(
+                    cpu_percent=float(get_cpu_stats().get("usage_percent", 0.0)),
+                    memory_percent=float(get_memory_stats().get("percent", 0.0)),
+                    top_processes=get_top_processes(limit=5),
+                )
+                if self.outputs["anomaly_detected_at"] is None:
+                    found = self._bridge.fetch_intelligence_outputs(window_seconds=int(time.time() - self._started) + 1)
+                    if found["anomalies"]:
+                        self.outputs = found
+            except Exception as exc:
+                logger.warning("Load watcher skipped a reading: %s", exc)
+
+    def stop(self) -> Dict[str, Any]:
+        self._stop.set()
+        self._thread.join(timeout=5.0)
+        return self.outputs
+
+
 class IntegrityEngine:
     def __init__(
         self,
@@ -182,6 +217,8 @@ class IntegrityEngine:
         else:
             requested_types = [request.simulation_type]
             requested_types.extend(request.chain)
+            if not request.parameters:
+                request.parameters = self.strategist.intensity.get_parameters(request.simulation_type.value, difficulty)
 
         if request.replay_simulation_id:
             previous = self.get_report(request.replay_simulation_id)
@@ -191,13 +228,14 @@ class IntegrityEngine:
 
         timeline = TimelineData(start=start, transitions=[])
         observations: List[Dict[str, Any]] = []
+        watcher = LoadWatcher(self.bridge)
 
         try:
             get_state().update_sync({"simulation_status": "running"})
             get_event_manager().emit_sync(
                 Event(
                     type="red_action",
-                    action=f"Battle Station started: {', '.join(t.value for t in requested_types)}",
+                    action="Stress test started",
                     source="red_team",
                     metadata={"simulation_id": simulation_id, "difficulty": difficulty},
                 )
@@ -209,6 +247,10 @@ class IntegrityEngine:
             monitor = MonitorLoop.get_instance()
             if monitor:
                 monitor.nudge()
+
+            # What is normal has to be known before a jump can be noticed.
+            self._observe(BASELINE_SECONDS, start_time=start)
+            load_start = time.time()
 
             for simulation_type in requested_types:
                 simulation = self._build_simulation(
@@ -224,7 +266,7 @@ class IntegrityEngine:
             observation_window = request.observation_window_seconds or self.config.observation_window_seconds
             self._observe(observation_window=observation_window, start_time=start)
 
-            intelligence = self.bridge.fetch_intelligence_outputs(window_seconds=observation_window)
+            intelligence = watcher.stop()
             timeline.anomaly_detected_at = intelligence.get("anomaly_detected_at")
             timeline.decision_made_at = intelligence.get("decision_made_at")
 
@@ -241,9 +283,9 @@ class IntegrityEngine:
 
             completed = time.time()
             timeline.completed_at = completed
-            response_time = completed - start
+            response_time = (timeline.decision_made_at or completed) - load_start
             detection_delay = (
-                (timeline.anomaly_detected_at - start)
+                (timeline.anomaly_detected_at - load_start)
                 if timeline.anomaly_detected_at is not None
                 else response_time
             )
@@ -297,7 +339,7 @@ class IntegrityEngine:
             get_event_manager().emit_sync(
                 Event(
                     type="blue_action",
-                    action=f"Simulation completed: score {evaluation.total_score} ({evaluation.verdict.value})",
+                    action=f"Stress test finished: {evaluation.total_score} of 100 points",
                     source="blue_team",
                     metadata={"simulation_id": simulation_id, "score": evaluation.total_score},
                 )
@@ -348,6 +390,7 @@ class IntegrityEngine:
             return failed_report
 
         finally:
+            watcher.stop()
             get_state().update_sync({"simulation_status": "stopped"})
             self.runtime_control.clear_kill_switch()
             self._transition(SimulationState.idle, correlation_id, "Engine returned to IDLE", timeline)
@@ -407,15 +450,7 @@ class IntegrityEngine:
             self._assert_not_timeout(start_time)
             self.safety_guard.raise_if_abort_requested()
 
-            cpu = get_cpu_stats()
-            memory = get_memory_stats()
-            processes = get_top_processes(limit=5)
-            append_log_entry(
-                cpu_percent=float(cpu.get("usage_percent", 0.0)),
-                memory_percent=float(memory.get("percent", 0.0)),
-                top_processes=processes,
-            )
-            time.sleep(1.0)
+            time.sleep(0.2)
 
     def _assert_not_timeout(self, start_time: float) -> None:
         elapsed = time.time() - start_time

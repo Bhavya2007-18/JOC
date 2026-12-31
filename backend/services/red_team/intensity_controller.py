@@ -11,10 +11,10 @@ logger = get_logger("red_team.intensity_controller")
 # Base intensity profiles — parameters for each simulation type at each difficulty
 _PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
     "cpu_spike": {
-        "easy":   {"duration": 3,  "intensity": 1, "throttle_seconds": 0.01},
-        "medium": {"duration": 5,  "intensity": 2, "throttle_seconds": 0.005},
-        "hard":   {"duration": 8,  "intensity": 4, "throttle_seconds": 0.001},
-        "stealth": {"duration": 10, "intensity": 1, "throttle_seconds": 0.02},
+        "easy":   {"duration": 6,  "target_percent": 80},
+        "medium": {"duration": 10, "target_percent": 80},
+        "hard":   {"duration": 15, "target_percent": 80},
+        "stealth": {"duration": 10, "target_percent": 50},
     },
     "memory_stress": {
         "easy":   {"chunk_mb": 8,  "steps": 3, "pause_seconds": 0.5, "hold_seconds": 2},

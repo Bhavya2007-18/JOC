@@ -51,6 +51,10 @@ class SystemSnapshot:
 	gpu_memory_percent: float = 0.0
 	gpu_heavy_processes: List[Dict[str, object]] = field(default_factory=list)
 	network_heavy_processes: List[Dict[str, object]] = field(default_factory=list)
+	# Memory per app, all its processes together: [{name, processes, memory_percent}]
+	top_memory_apps: List[Dict[str, object]] = field(default_factory=list)
+	# Processor per app, as a share of all cores: [{name, processes, cpu_percent}]
+	top_cpu_apps: List[Dict[str, object]] = field(default_factory=list)
 
 
 class ActionType(Enum):

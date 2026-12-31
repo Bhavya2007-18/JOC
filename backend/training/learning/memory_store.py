@@ -9,7 +9,7 @@ from utils.paths import get_persistent_path
 
 BASE_DIR = os.path.dirname(__file__)
 _BUNDLED_MEMORY_PATH = os.path.join(BASE_DIR, "memory.json")
-if getattr(sys, "frozen", False):
+if getattr(sys, "frozen", False) or os.environ.get("JOC_DATA_DIR"):
     _PERSISTENT_MEMORY = str(get_persistent_path("training_memory.json", "training"))
     if not os.path.exists(_PERSISTENT_MEMORY) and os.path.exists(_BUNDLED_MEMORY_PATH):
         try:

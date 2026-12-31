@@ -28,7 +28,7 @@ class CausalGraphEngine:
             {"id": "Network", "type": "resource"}
         ])
 
-        candidates = latest.top_processes[:5]
+        candidates = latest.top_processes
         for p in candidates:
             nodes.append({"id": p.name, "type": "process", "pid": p.pid})
             

@@ -47,22 +47,63 @@ def get_file_category(extension: str) -> str:
 	return "other"
 
 
-def is_safe_path(path: str) -> bool:
-	"""Block scanning of protected Windows system folders."""
-	protected_paths = [
-		r"C:\Windows",
-		r"C:\Program Files",
-		r"C:\Program Files (x86)",
-	]
+# Top-level folders that belong to Windows on any drive.
+_SYSTEM_ROOT_FOLDERS = {
+	"windows",
+	"program files",
+	"program files (x86)",
+	"programdata",
+	"$recycle.bin",
+	"system volume information",
+}
 
+# Never scanned at all: credentials and version-control internals.
+_SENSITIVE_FOLDERS = {".git", ".svn", ".hg", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker"}
+
+# Owned by an application or package manager. Old or identical files here are normal,
+# and removing them breaks the software, so they are never "cold" or "duplicate".
+_APP_MANAGED_FOLDERS = {
+	"appdata",
+	"node_modules",
+	"site-packages",
+	"venv",
+	".venv",
+	".nuget",
+	".m2",
+	".gradle",
+	".cargo",
+	".rustup",
+	".vscode",
+	".cache",
+	".bun",
+	".npm",
+	".pnpm-store",
+	".yarn",
+	".conda",
+}
+
+
+def _path_parts(path: str) -> list[str]:
+	return [part for part in path.lower().replace("\\", "/").split("/") if part]
+
+
+def is_app_managed_folder(name: str) -> bool:
+	return name.lower() in _APP_MANAGED_FOLDERS
+
+
+def is_app_managed_path(path: str) -> bool:
+	"""True if the file lives in a folder managed by an app or package manager."""
+	return any(part in _APP_MANAGED_FOLDERS for part in _path_parts(path)[:-1])
+
+
+def is_safe_path(path: str) -> bool:
+	"""False for Windows system folders and for folders holding credentials or VCS data."""
 	try:
-		candidate = os.path.normcase(os.path.abspath(path))
+		_, tail = os.path.splitdrive(os.path.abspath(path))
 	except (OSError, ValueError):
 		return False
 
-	for protected in protected_paths:
-		normalized_protected = os.path.normcase(os.path.abspath(protected))
-		if candidate == normalized_protected or candidate.startswith(normalized_protected + os.sep):
-			return False
-
-	return True
+	parts = _path_parts(tail)
+	if parts and parts[0] in _SYSTEM_ROOT_FOLDERS:
+		return False
+	return not any(part in _SENSITIVE_FOLDERS for part in parts)

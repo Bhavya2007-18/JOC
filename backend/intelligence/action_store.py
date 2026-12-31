@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import sqlite3
+import threading
 from dataclasses import asdict
 from enum import Enum
 from pathlib import Path
@@ -8,57 +12,95 @@ from typing import Any, Dict, List, Optional
 
 from .models import ActionRecord, ActionType
 
+logger = logging.getLogger(__name__)
+
+
+MAX_STORED_ACTIONS = 500
+
+
+class _History:
+	"""Actions of one file, shared by every ActionStore that uses it."""
+
+	def __init__(self) -> None:
+		self.lock = threading.RLock()
+		self.actions: List[ActionRecord] = []
+		self.loaded = False
+
+
+_histories: Dict[Path, _History] = {}
+_histories_lock = threading.Lock()
+
 
 class ActionStore:
 	def __init__(self) -> None:
 		from utils.paths import get_persistent_path
 		self._file_path = get_persistent_path("action_history.json", "intelligence")
-		self._file_path.parent.mkdir(parents=True, exist_ok=True)
-		self._actions: List[ActionRecord] = []
-		self._load_history()
+		with _histories_lock:
+			self._history = _histories.setdefault(self._file_path, _History())
+		with self._history.lock:
+			if not self._history.loaded:
+				self._history.actions = self._load_history()
+				self._history.loaded = True
 
 	def add_action(self, action_record: ActionRecord) -> None:
-		self._actions.append(action_record)
-		self._save_history()
+		with self._history.lock:
+			self._history.actions.append(action_record)
+			del self._history.actions[:-MAX_STORED_ACTIONS]
+			self._save_history()
+		self._log_to_timeline(action_record)
 
 	def get_all_actions(self) -> List[ActionRecord]:
-		return list(self._actions)
+		with self._history.lock:
+			return list(self._history.actions)
 
 	def get_action_by_id(self, action_id: str) -> Optional[ActionRecord]:
-		for action in self._actions:
-			if action.action_id == action_id:
-				return action
-		return None
+		return next((action for action in self.get_all_actions() if action.action_id == action_id), None)
 
-	def _load_history(self) -> None:
+	@staticmethod
+	def _log_to_timeline(action: ActionRecord) -> None:
+		from storage.db import log_timeline_event
+
+		simulated = bool(action.result.get("simulated") or action.result.get("dry_run"))
+		failed = action.status in {"failed", "error", "blocked"}
+		label = action.action_type.value.replace("_", " ")
+		prefix = "Simulated " if simulated else ""
+		payload = action.result if action.target == "thermal_guard" else {
+			"action_id": action.action_id,
+			"action": action.action_type.value,
+			"target": action.target,
+			"name": action.result.get("name"),
+			"operation": action.parameters.get("action"),
+			"undo": "reverted_action_id" in action.parameters,
+		}
 		try:
-			with self._file_path.open("r", encoding="utf-8") as history_file:
-				raw_data = json.load(history_file)
-		except FileNotFoundError:
-			self._actions = []
-			return
-		except (json.JSONDecodeError, OSError):
-			self._actions = []
-			return
+			log_timeline_event(
+				"action",
+				"warning" if failed or action.target == "thermal_guard" else "success",
+				f"{prefix}{label}: {action.target}{' failed' if failed else ''}",
+				payload,
+			)
+		except sqlite3.Error as exc:
+			logger.warning("Could not log action to timeline: %s", exc)
 
+	def _load_history(self) -> List[ActionRecord]:
+		try:
+			raw_data = json.loads(self._file_path.read_text(encoding="utf-8"))
+		except (OSError, ValueError):
+			return []
 		if not isinstance(raw_data, list):
-			self._actions = []
-			return
-
-		loaded_actions: List[ActionRecord] = []
-		for item in raw_data:
-			action_record = self._deserialize_action_record(item)
-			if action_record is not None:
-				loaded_actions.append(action_record)
-		self._actions = loaded_actions
+			return []
+		records = (self._deserialize_action_record(item) for item in raw_data)
+		return [record for record in records if record is not None]
 
 	def _save_history(self) -> None:
-		serialized = [self._serialize_action_record(action) for action in self._actions]
+		serialized = [self._serialize_action_record(action) for action in self._history.actions]
+		temporary = self._file_path.with_suffix(".tmp")
 		try:
-			with self._file_path.open("w", encoding="utf-8") as history_file:
-				json.dump(serialized, history_file, indent=2)
-		except OSError:
-			return
+			# Write aside and swap, so a crash never leaves half a file.
+			temporary.write_text(json.dumps(serialized, indent=2), encoding="utf-8")
+			os.replace(temporary, self._file_path)
+		except OSError as exc:
+			logger.warning("Could not save action history: %s", exc)
 
 	def _serialize_action_record(self, action_record: ActionRecord) -> Dict[str, Any]:
 		return self._serialize_value(asdict(action_record))

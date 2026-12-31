@@ -1,4 +1,6 @@
 from fastapi import APIRouter
+from typing import Optional
+
 from pydantic import BaseModel
 from intelligence.fixer import FixEngine
 from intelligence.tweaks.decision_engine import TweakDecisionEngine
@@ -12,7 +14,7 @@ decision_engine = TweakDecisionEngine()
 
 class TweakExecuteRequest(BaseModel):
     tweak_name: str
-    dry_run: bool = False
+    dry_run: Optional[bool] = None  # None -> JOC_DRY_RUN default
     confirm_high_risk: bool = False
 
 @router.post("/tweak/execute")
@@ -29,10 +31,11 @@ def execute_tweak(request: TweakExecuteRequest):
     res = engine.execute_tweak(
         request.tweak_name,
         context=context,
+        dry_run=request.dry_run,
         confirm_high_risk=request.confirm_high_risk,
     )
     
-    if monitor and pattern_id and not request.dry_run:
+    if monitor and pattern_id and not context.simulated:
         monitor.cross_scenario_engine.record_tweak_executed(
             request.tweak_name, pattern_id, pre_threat
         )

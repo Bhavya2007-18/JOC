@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Body
 from typing import Dict, Any
 from autonomy.audit_log import AuditLogger
+from intelligence.config import DRY_RUN
 from intelligence.monitor_loop import MonitorLoop
 from utils.execution_context import ExecutionContext
 from utils.logger import get_logger
@@ -22,6 +23,8 @@ def get_autonomy_status():
     orchestrator = monitor.autonomy_orchestrator
     return {
         "enabled": orchestrator.enabled,
+        # With JOC_DRY_RUN on, Autopilot only records what it would do.
+        "practice": DRY_RUN,
         "health": orchestrator.get_health(),
         "latest": monitor.latest_autonomy_state,
     }
@@ -74,29 +77,17 @@ def force_action(action_data: Dict[str, Any]):
 @router.post("/inject_intelligence")
 def inject_intelligence(payload: Dict[str, Any]):
     """
-    Inject fake intelligence into the monitor loop for the next tick.
-    Useful for triggering specific autonomy behaviors in demos.
+    Replace parts of the intelligence for the next monitor tick, to demonstrate
+    autonomy behavior. Actions taken on injected data are always simulated.
     """
-    monitor = MonitorLoop.get_instance()
-    if not monitor:
-        raise HTTPException(status_code=500, detail="MonitorLoop not initialized")
-        
-    # We override the latest_intelligence which will be picked up by the next autonomy tick
-    # if it's currently sleeping.
-    monitor.latest_intelligence.update(payload)
-    return {"success": True, "message": "Intelligence injected for next tick"}
+    _get_monitor().inject_intelligence(payload)
+    return {"success": True, "simulated": True, "message": "Intelligence injected for next tick"}
+
 
 @router.post("/reset_learning")
 def reset_learning():
-    """
-    Resets the learning engine's weights and outcomes.
-    """
-    monitor = MonitorLoop.get_instance()
-    if not monitor:
-        raise HTTPException(status_code=500, detail="MonitorLoop not initialized")
-        
-    monitor.autonomy_orchestrator.learning_engine.outcomes = {}
-    monitor.autonomy_orchestrator.learning_engine.weights = {
-        action: 1.0 for action in monitor.autonomy_orchestrator.decision_engine.ACTION_CATALOG
-    }
+    """Forget all learned action outcomes and weights."""
+    learning_engine = _get_monitor().autonomy_orchestrator.learning_engine
+    learning_engine.reset()
+    learning_engine.save()
     return {"success": True, "message": "Learning weights reset"}

@@ -4,7 +4,7 @@ import os
 
 from storage.junk_cleaner import get_junk_files
 from storage.scanner import scan
-from storage.suggestions import generate_suggestions
+from storage.suggestions import generate_full_suggestions
 
 
 def print_suggestions_report(title: str, suggestions: dict) -> None:
@@ -23,7 +23,7 @@ def run_real_data_test() -> None:
     base_path = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     scan_result = scan(base_path, max_files=1000)
     junk_data = get_junk_files(scan_result["files"])
-    suggestions = generate_suggestions(scan_result["files"], junk_data)
+    suggestions = generate_full_suggestions(scan_result["files"], junk=junk_data)
 
     print(f"Scanned files: {scan_result['total_files']}")
     print(f"Scan time: {scan_result['scan_time']:.2f} seconds")
@@ -73,7 +73,7 @@ def run_fake_data_test() -> None:
     ]
 
     junk_data = get_junk_files(fake_files)
-    suggestions = generate_suggestions(fake_files, junk_data)
+    suggestions = generate_full_suggestions(fake_files, junk=junk_data)
 
     print(f"\nDebug fake junk raw size: {junk_data['total_junk_size']} bytes")
     print_suggestions_report("Fake Data Suggestions", suggestions)

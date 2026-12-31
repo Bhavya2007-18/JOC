@@ -16,6 +16,6 @@ while True:
         "summary": report.snapshot_summary,
         "issues": [issue.__dict__ for issue in report.issues],
         "changes": report.changes_detected
-    }, indent=2))
+    }, indent=2, default=str))
 
     time.sleep(2)

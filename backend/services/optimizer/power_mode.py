@@ -26,10 +26,12 @@ from services.system_monitor import get_cpu_stats, get_memory_stats
 from utils.logger import get_logger
 
 from .process_manager import (
-    _is_protected_process,
+    _map_priority_for_platform,
     change_process_priority_safe,
+    is_protected,
 )
 from storage.db import get_setting, set_setting
+from utils.process_sampler import sample_processes
 
 logger = get_logger("optimizer.power_mode")
 _action_store = ActionStore()
@@ -43,11 +45,13 @@ _POWER_PLANS = {
     "beast": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",   # High Performance
 }
 
-# Priority values for Windows (psutil nice values)
+# Nice-style values (-20..19) as expected by change_process_priority_safe, which maps
+# them to Windows priority classes. Never put psutil.*_PRIORITY_CLASS constants here:
+# they are large integers and would all be read as "lowest possible priority".
 _PRIORITY_MAP = {
-    "chill": psutil.BELOW_NORMAL_PRIORITY_CLASS,
-    "smart": psutil.NORMAL_PRIORITY_CLASS,
-    "beast": psutil.ABOVE_NORMAL_PRIORITY_CLASS,
+    "chill": 10,   # BELOW_NORMAL
+    "smart": 0,    # NORMAL
+    "beast": -5,   # ABOVE_NORMAL
 }
 
 # CPU-threshold: processes above this threshold get priority adjustment
@@ -62,6 +66,8 @@ _MAX_AFFECTED_PROCESSES = {
     "smart": 10,
     "beast": 15,
 }
+
+_USER_SELECTED_KEY = "system_mode_user_selected"
 
 # Current active mode (initialized from DB or default)
 try:
@@ -85,6 +91,18 @@ def _is_thermal_cooldown_active(current_time: float) -> bool:
 def _enter_thermal_cooldown(cooldown_seconds: float = _THERMAL_COOLDOWN_SECONDS) -> None:
     global _thermal_cooldown_until
     _thermal_cooldown_until = time.time() + cooldown_seconds
+
+
+def is_user_selected_mode() -> bool:
+    """True once the user has picked a mode, as opposed to running on the default."""
+    try:
+        return get_setting(_USER_SELECTED_KEY, "0") == "1"
+    except Exception:
+        return False
+
+
+def mark_mode_user_selected() -> None:
+    set_setting(_USER_SELECTED_KEY, "1")
 
 
 def get_current_mode() -> str:
@@ -147,30 +165,24 @@ def _adjust_process_priorities(
     threshold = _CPU_THRESHOLDS[mode]
     max_procs = _MAX_AFFECTED_PROCESSES[mode]
     target_priority = _PRIORITY_MAP[mode]
+    target_class = _map_priority_for_platform(target_priority)
     cpu_count = psutil.cpu_count(logical=True) or 1
 
     affected: List[Dict[str, Any]] = []
 
     processes = []
-    for proc in psutil.process_iter(attrs=["pid", "name", "cpu_percent"]):
-        try:
-            info = proc.info
-            cpu = info.get("cpu_percent")
-            if cpu is None:
-                cpu = proc.cpu_percent(interval=None)
-            cpu = round(float(cpu) / cpu_count, 1)
-
-            if _is_protected_process(proc):
-                continue
-
-            if mode == "beast":
-                # In beast mode, boost everything that's meaningful
-                if cpu >= 1.0:
-                    processes.append({"pid": info["pid"], "name": info.get("name", "unknown"), "cpu": cpu})
-            elif cpu >= threshold:
-                processes.append({"pid": info["pid"], "name": info.get("name", "unknown"), "cpu": cpu})
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+    # Beast mode boosts everything that is doing meaningful work.
+    minimum = 1.0 if mode == "beast" else threshold
+    for sample in sample_processes():
+        cpu = round(sample.cpu_percent / cpu_count, 1)
+        if cpu < minimum or is_protected(sample.pid, sample.name):
             continue
+        try:
+            if psutil.Process(sample.pid).nice() == target_class:
+                continue
+        except psutil.Error:
+            continue
+        processes.append({"pid": sample.pid, "name": sample.name, "cpu": cpu})
 
     processes.sort(key=lambda p: p["cpu"], reverse=True)
     processes = processes[:max_procs]
@@ -312,8 +324,8 @@ def apply_system_mode(
     requested_mode = mode
     current_time = time.time()
 
-    if thermal_data:
-        temp = thermal_data.get("temperature", 0)
+    # Only a real sensor may override the mode the user picked.
+    if thermal_data and thermal_data.get("confidence") != "low":
         velocity = thermal_data.get("velocity", "stable")
         state = thermal_data.get("state", "COOL")
         is_critical = thermal_data.get("is_critical", False)
@@ -371,9 +383,8 @@ def apply_system_mode(
 
     # 3. Update internal state and persistence
     previous_mode = _current_mode
-    _current_mode = mode
-
     if not effective_dry_run:
+        _current_mode = mode
         set_setting("system_mode", mode)
 
     # 4. Capture after-metrics
@@ -418,6 +429,9 @@ def apply_system_mode(
         }
     if guard_action_id:
         result["thermal_guard_action_id"] = guard_action_id
+
+    if mode == previous_mode and not affected_processes and not guard_downgraded:
+        return result  # Periodic re-check that changed nothing.
 
     # Log the action
     action_id = f"mode-{mode}-{int(time.time() * 1000)}"

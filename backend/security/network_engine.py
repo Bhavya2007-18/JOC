@@ -40,7 +40,7 @@ def analyze_network(process_analysis) -> dict:
         for proc in process_analysis:
             pid = getattr(proc, "pid", None)
             classification = getattr(proc, "classification", "unknown")
-            if isinstance(pid, int) and classification in {"unknown", "suspicious"}:
+            if isinstance(pid, int) and classification in {"unknown", "suspicious", "masquerading"}:
                 flagged_pids.add(pid)
                 proc_by_pid[pid] = str(getattr(proc, "name", "unknown") or "unknown")
 

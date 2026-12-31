@@ -13,85 +13,30 @@ class TestRiskEngine(unittest.TestCase):
         self.assertEqual(score, 0)
         self.assertEqual(level, RiskLevel.LOW)
 
-    def test_low_boundary_at_25(self) -> None:
-        threats = [
-            ThreatItem("1", "t1", ThreatSeverity.HIGH, "", ""),
+    def _threats(self, count: int) -> list[ThreatItem]:
+        return [
+            ThreatItem(str(i), "suspicious_process", ThreatSeverity.HIGH, "", "", process_name=f"app{i}.exe")
+            for i in range(count)
         ]
 
-        score, level = calculate_risk(threats)
+    def test_each_affected_process_adds_ten(self) -> None:
+        for count, expected in [(1, RiskLevel.LOW), (2, RiskLevel.LOW), (3, RiskLevel.MODERATE), (6, RiskLevel.MODERATE), (7, RiskLevel.HIGH)]:
+            with self.subTest(count=count):
+                self.assertEqual(calculate_risk(self._threats(count)), (count * 10, expected))
 
-        self.assertEqual(score, 25)
-        self.assertEqual(level, RiskLevel.LOW)
-
-    def test_moderate_range(self) -> None:
+    def test_several_threats_from_one_process_count_once(self) -> None:
         threats = [
-            ThreatItem("1", "t1", ThreatSeverity.HIGH, "", ""),
-            ThreatItem("2", "t2", ThreatSeverity.MEDIUM, "", ""),
+            ThreatItem("1", "suspicious_process", ThreatSeverity.HIGH, "", "", process_name="app.exe"),
+            ThreatItem("2", "background_suspicious", ThreatSeverity.HIGH, "", "", process_name="app.exe"),
         ]
-
-        score, level = calculate_risk(threats)
-
-        self.assertEqual(score, 40)
-        self.assertEqual(level, RiskLevel.MODERATE)
-
-    def test_moderate_lower_boundary_at_26(self) -> None:
-        threats = [
-            ThreatItem("1", "t1", ThreatSeverity.HIGH, "", ""),
-            ThreatItem("2", "t2", ThreatSeverity.LOW, "", ""),
-        ]
-
-        score, level = calculate_risk(threats)
-
-        self.assertEqual(score, 30)
-        self.assertEqual(level, RiskLevel.MODERATE)
-
-    def test_moderate_upper_boundary_at_60(self) -> None:
-        threats = [
-            ThreatItem("1", "t1", ThreatSeverity.MEDIUM, "", ""),
-            ThreatItem("2", "t2", ThreatSeverity.MEDIUM, "", ""),
-            ThreatItem("3", "t3", ThreatSeverity.MEDIUM, "", ""),
-            ThreatItem("4", "t4", ThreatSeverity.MEDIUM, "", ""),
-        ]
-
-        score, level = calculate_risk(threats)
-
-        self.assertEqual(score, 60)
-        self.assertEqual(level, RiskLevel.MODERATE)
-
-    def test_high_lower_boundary_at_61_or_more(self) -> None:
-        threats = [
-            ThreatItem("1", "t1", ThreatSeverity.HIGH, "", ""),
-            ThreatItem("2", "t2", ThreatSeverity.HIGH, "", ""),
-            ThreatItem("3", "t3", ThreatSeverity.MEDIUM, "", ""),
-        ]
-
-        score, level = calculate_risk(threats)
-
-        self.assertEqual(score, 65)
-        self.assertEqual(level, RiskLevel.HIGH)
-
-    def test_high_range_above_60(self) -> None:
-        threats = [
-            ThreatItem("1", "t1", ThreatSeverity.HIGH, "", ""),
-            ThreatItem("2", "t2", ThreatSeverity.HIGH, "", ""),
-            ThreatItem("3", "t3", ThreatSeverity.HIGH, "", ""),
-        ]
-
-        score, level = calculate_risk(threats)
-
-        self.assertEqual(score, 75)
-        self.assertEqual(level, RiskLevel.HIGH)
+        self.assertEqual(calculate_risk(threats), (10, RiskLevel.LOW))
 
     def test_score_clamped_to_100(self) -> None:
-        threats = [
-            ThreatItem(str(i), f"t{i}", ThreatSeverity.HIGH, "", "")
-            for i in range(1, 10)
-        ]
+        self.assertEqual(calculate_risk(self._threats(15)), (100, RiskLevel.HIGH))
 
-        score, level = calculate_risk(threats)
-
-        self.assertEqual(score, 100)
-        self.assertEqual(level, RiskLevel.HIGH)
+    def test_a_single_impostor_is_high_risk(self) -> None:
+        threat = ThreatItem("1", "masquerading_process", ThreatSeverity.HIGH, "", "", process_name="svchost.exe")
+        self.assertEqual(calculate_risk([threat]), (70, RiskLevel.HIGH))
 
 
 if __name__ == "__main__":

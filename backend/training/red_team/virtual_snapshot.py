@@ -40,6 +40,19 @@ class VirtualSnapshot:
     gpu_memory_percent: float = 0.0
     network_percent: float = 0.0
     thermal_percent: float = 50.0  # Simulated temperature proxy (C)
+    net_bytes_sent_per_sec: float = 0.0
+    net_bytes_recv_per_sec: float = 0.0
+
+    memory_total_mb: float = 16384.0
+    disk_total: int = 512 * 1024**3
+
+    @property
+    def top_cpu_apps(self) -> List[dict]:
+        return []
+
+    @property
+    def top_memory_apps(self) -> List[dict]:
+        return []
 
     @property
     def gpu_heavy_processes(self) -> List[dict]:

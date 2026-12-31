@@ -2,7 +2,7 @@
 
 import time
 
-from .store_utils import bytes_to_human
+from .store_utils import bytes_to_human, is_app_managed_path
 
 
 def find_cold_files(files: list, days: int = 60) -> dict:
@@ -20,6 +20,9 @@ def find_cold_files(files: list, days: int = 60) -> dict:
 	for file_record in files:
 		modified_time = float(file_record.get("modified_time", 0.0) or 0.0)
 		if current_time - modified_time <= threshold_seconds:
+			continue
+
+		if is_app_managed_path(str(file_record.get("path", ""))):
 			continue
 
 		cold_files.append(file_record)

@@ -3,10 +3,14 @@ from __future__ import annotations
 import time
 import os
 import ctypes
+from collections import Counter
 from typing import Dict, List, Optional
 
 import psutil
 
+from utils.process_sampler import ProcessSample, sample_processes
+
+from .constants import CRITICAL_PROCESSES
 from .models import ProcessInfo, SystemSnapshot
 
 
@@ -17,18 +21,20 @@ def _bytes_to_mb(value: int) -> float:
 	return float(value) / _BYTES_PER_MB
 
 
-def _safe_username(proc: psutil.Process) -> Optional[str]:
+def _safe_username(pid: int) -> Optional[str]:
 	try:
-		return proc.username()
-	except (psutil.AccessDenied, psutil.NoSuchProcess):
+		return psutil.Process(pid).username()
+	except (psutil.Error, OSError):
 		return None
 
 
-def _safe_net_connections(proc: psutil.Process) -> int:
+def _count_connections() -> Dict[int, int]:
+	"""Open inet connections per PID, from one system-wide query."""
 	try:
-		return len(proc.connections(kind="inet"))
-	except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
-		return 0
+		connections = psutil.net_connections(kind="inet")
+	except (psutil.Error, OSError):
+		return {}
+	return Counter(connection.pid for connection in connections if connection.pid)
 
 
 def _get_active_window_title() -> Optional[str]:
@@ -43,16 +49,6 @@ def _get_active_window_title() -> Optional[str]:
 	except Exception:
 		pass
 	return None
-
-
-def _safe_io_counters(proc: psutil.Process) -> tuple[Optional[int], Optional[int]]:
-	try:
-		io = proc.io_counters()
-		if io is None:
-			return None, None
-		return io.read_bytes, io.write_bytes
-	except (psutil.AccessDenied, psutil.NoSuchProcess, AttributeError):
-		return None, None
 
 
 def _collect_services() -> List[Dict[str, str]]:
@@ -153,6 +149,26 @@ def _collect_gpu_metrics() -> tuple[float, float, List[Dict[str, object]]]:
 	return gpu_percent, gpu_memory_percent, gpu_heavy_processes
 
 
+def _system_drive() -> str:
+	"""The Windows drive. "/" would mean whichever drive JOC was started from."""
+	if os.name == "nt":
+		return os.environ.get("SystemDrive", "C:") + "\\"
+	return "/"
+
+
+def _usage_by_app(samples: List[ProcessSample], field: str, scale: float = 1.0, limit: int = 4) -> List[Dict[str, object]]:
+	"""The apps using the most of something. A browser is one app, not thirty processes."""
+	apps: Dict[str, Dict[str, object]] = {}
+	for sample in samples:
+		if sample.name.lower().replace(".exe", "") in CRITICAL_PROCESSES:
+			continue
+		app = apps.setdefault(sample.name, {"name": sample.name, "processes": 0, field: 0.0})
+		app["processes"] += 1
+		app[field] += (getattr(sample, field) or 0.0) * scale
+	ranked = sorted(apps.values(), key=lambda app: app[field], reverse=True)[:limit]
+	return [{**app, field: round(app[field], 1)} for app in ranked]
+
+
 class SnapshotCollector:
 	def __init__(self):
 		self._previous_disk = None
@@ -161,135 +177,60 @@ class SnapshotCollector:
 
 	def collect(self) -> SystemSnapshot:
 
-		process_handles = list(
-			psutil.process_iter(
-				attrs=[
-					"pid",
-					"name",
-					"memory_info",
-					"memory_percent",
-					"status",
-					"create_time",
-					"num_threads",
-				]
-			)
-		)
-
-		for proc in process_handles:
-			try:
-				proc.cpu_percent(interval=None)
-			except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess):
-				continue
+		samples = sample_processes()
+		connections_by_pid = _count_connections()
 
 		cpu_percent = psutil.cpu_percent(interval=0.1)
 		cpu_per_core = psutil.cpu_percent(interval=None, percpu=True)
 
 		vm = psutil.virtual_memory()
-		disk_usage = psutil.disk_usage("/")
+		disk_usage = psutil.disk_usage(_system_drive())
 		services = _collect_services()
 		gpu_percent, gpu_memory_percent, gpu_heavy_processes = _collect_gpu_metrics()
 		if os.getenv("JOC_DEBUG_GPU", "false").lower() == "true":
 			print(f"[GPU] {gpu_percent:.1f}% | VRAM {gpu_memory_percent:.1f}%")
 
-		processes: List[ProcessInfo] = []
-		disk_process_entries: List[Dict[str, object]] = []
-		network_process_entries: List[Dict[str, object]] = []
-		for proc in process_handles:
-			try:
-				pid = int(proc.info["pid"])
-				name = proc.info.get("name") or "unknown"
-				connection_count = _safe_net_connections(proc)
-				network_process_entries.append(
-					{
-						"pid": pid,
-						"name": name,
-						"connections": connection_count,
-					}
-				)
-
-				read_bytes_raw, write_bytes_raw = _safe_io_counters(proc)
-				read_bytes = max(0, int(read_bytes_raw or 0))
-				write_bytes = max(0, int(write_bytes_raw or 0))
-				total_io = read_bytes + write_bytes
-
-				disk_process_entries.append(
-					{
-						"pid": pid,
-						"name": name,
-						"read_bytes": read_bytes,
-						"write_bytes": write_bytes,
-						"total_io": total_io,
-						"read_mb": read_bytes / _BYTES_PER_MB,
-						"write_mb": write_bytes / _BYTES_PER_MB,
-					}
-				)
-
-				memory_info = proc.info.get("memory_info")
-
-				if not memory_info:
-					continue
-
-				processes.append(
-					ProcessInfo(
-						pid=pid,
-						name=name,
-						cpu_percent=proc.cpu_percent(interval=None),
-						memory_mb=_bytes_to_mb(getattr(memory_info, "rss", 0)),
-						memory_percent=float(proc.info.get("memory_percent") or 0.0),
-						status=proc.info["status"] or "unknown",
-						create_time=float(proc.info["create_time"] or 0.0),
-						num_threads=int(proc.info["num_threads"] or 0),
-						io_read_bytes=read_bytes,
-						io_write_bytes=write_bytes,
-						username=_safe_username(proc),
-						net_connections=connection_count,
-					)
-				)
-			except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, KeyError):
-				continue
-
-		top_processes = sorted(processes, key=lambda process: process.memory_mb, reverse=True)[:5]
-		disk_process_entries.sort(key=lambda item: int(item.get("total_io", 0)), reverse=True)
-		top_disk_entries = disk_process_entries[:5]
-
-		processes_by_pid = {process.pid: process for process in processes}
-		disk_heavy_processes: List[ProcessInfo] = []
-		for entry in top_disk_entries:
-			entry_pid = int(entry["pid"])
-			process_obj = processes_by_pid.get(entry_pid)
-			if process_obj is None:
-				process_obj = ProcessInfo(
-					pid=entry_pid,
-					name=str(entry["name"]),
-					cpu_percent=0.0,
-					memory_mb=0.0,
-					memory_percent=0.0,
-					status="unknown",
-					create_time=0.0,
-					num_threads=0,
-					io_read_bytes=int(entry.get("read_bytes", 0) or 0),
-					io_write_bytes=int(entry.get("write_bytes", 0) or 0),
-				)
-			disk_heavy_processes.append(process_obj)
-
-		if os.getenv("JOC_DEBUG_DISK", "false").lower() == "true" and top_disk_entries:
-			top_entry = top_disk_entries[0]
-			print(
-				f"[DISK] Top process: {top_entry['name']} "
-				f"({float(top_entry['read_mb']):.1f}MB read)"
+		def to_process_info(sample: ProcessSample) -> ProcessInfo:
+			return ProcessInfo(
+				pid=sample.pid,
+				name=sample.name,
+				cpu_percent=sample.cpu_percent,
+				memory_mb=_bytes_to_mb(sample.rss_bytes),
+				memory_percent=sample.memory_percent,
+				status=sample.status,
+				create_time=sample.create_time,
+				num_threads=sample.num_threads,
+				io_read_bytes=sample.read_bytes,
+				io_write_bytes=sample.write_bytes,
+				username=_safe_username(sample.pid),
+				net_connections=connections_by_pid.get(sample.pid, 0),
 			)
 
-		network_process_entries.sort(
-			key=lambda item: int(item.get("connections", 0)),
-			reverse=True,
-		)
+		heaviest = {
+			sample.pid: sample
+			for ranking in (
+				sorted(samples, key=lambda item: item.rss_bytes, reverse=True)[:5],
+				sorted(samples, key=lambda item: item.cpu_percent, reverse=True)[:5],
+			)
+			for sample in ranking
+		}
+		top_processes = [to_process_info(sample) for sample in heaviest.values()]
+		disk_heavy_processes = [
+			to_process_info(sample)
+			for sample in sorted(samples, key=lambda item: item.read_bytes + item.write_bytes, reverse=True)[:5]
+		]
+
+		if os.getenv("JOC_DEBUG_DISK", "false").lower() == "true" and disk_heavy_processes:
+			top_entry = disk_heavy_processes[0]
+			print(f"[DISK] Top process: {top_entry.name} ({_bytes_to_mb(top_entry.io_read_bytes):.1f}MB read)")
+
 		network_heavy_processes = [
 			{
-				"pid": int(entry["pid"]),
-				"name": str(entry["name"]),
-				"connections": int(entry.get("connections", 0) or 0),
+				"pid": sample.pid,
+				"name": sample.name,
+				"connections": connections_by_pid.get(sample.pid, 0),
 			}
-			for entry in network_process_entries[:5]
+			for sample in sorted(samples, key=lambda item: connections_by_pid.get(item.pid, 0), reverse=True)[:5]
 		]
 
 		if os.getenv("JOC_DEBUG_NET", "false").lower() == "true" and network_heavy_processes:
@@ -354,8 +295,10 @@ class SnapshotCollector:
 			disk_write_bytes_per_sec=disk_write_rate,
 			net_bytes_sent_per_sec=net_sent_rate,
 			net_bytes_recv_per_sec=net_recv_rate,
-			process_count=len(process_handles),
+			process_count=len(samples),
 			top_processes=top_processes,
+			top_memory_apps=_usage_by_app(samples, "memory_percent"),
+			top_cpu_apps=_usage_by_app(samples, "cpu_percent", scale=1 / (psutil.cpu_count() or 1)),
 			disk_heavy_processes=disk_heavy_processes,
 			boot_time=psutil.boot_time(),
 			active_window=_get_active_window_title(),

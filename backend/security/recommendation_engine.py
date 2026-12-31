@@ -13,6 +13,20 @@ def generate_recommendations(threats: list[ThreatItem]) -> list[Recommendation]:
         if key in seen:
             continue
 
+        if threat.category == "masquerading_process":
+            recommendations.append(
+                Recommendation(
+                    category=threat.category,
+                    action="Verify the file, then end the process",
+                    explanation="Its name matches a trusted program, but its location or signature does not",
+                    urgency=ThreatSeverity.HIGH,
+                    process_name=threat.process_name,
+                    pid=threat.pid,
+                )
+            )
+            seen.add(key)
+            continue
+
         if threat.category == "suspicious_process":
             recommendations.append(
                 Recommendation(

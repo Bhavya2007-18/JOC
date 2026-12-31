@@ -10,7 +10,7 @@ from intelligence.snapshot_provider import collect_snapshot
 from intelligence.action_engine import ActionEngine
 from intelligence.engine import IntelligenceEngine
 from intelligence.config import AUTOPILOT_MODE
-from storage.db import save_snapshot
+from storage.db import log_timeline_event, prune_history, save_snapshot
 from utils.logger import get_logger
 
 # Phase 2 Core Engines
@@ -29,7 +29,7 @@ from intelligence.sensors.etw_adapter import ETWAdapter
 
 # Phase 3 Autonomy Layer
 from autonomy.orchestrator import AutonomyOrchestrator
-from services.optimizer.power_mode import get_current_mode, apply_system_mode
+from services.optimizer.power_mode import apply_system_mode, get_current_mode, is_user_selected_mode
 from services.optimizer.cleanup import run_cleanup
 from training.learning.global_memory import memory as global_memory_store
 from training.taxonomy import ScenarioTraits
@@ -39,12 +39,18 @@ import asyncio
 
 logger = get_logger("monitor")
 
+HISTORY_INTERVAL_SECONDS = 60.0
+LEVEL_CONFIRMATIONS = 3
+PRUNE_INTERVAL_SECONDS = 3600.0
+# Without a real sensor a forecast is a guess and must not trigger protection.
+ESTIMATED_RISK_CAP = "WARNING"
+
 class MonitorLoop:
     _instance = None
 
     def __init__(
         self,
-        interval: int = 15,
+        interval: float = 5,
         engine: Optional[IntelligenceEngine] = None,
         action_engine: Optional[ActionEngine] = None,
         memory_store: Optional[Any] = None,
@@ -65,6 +71,13 @@ class MonitorLoop:
         self.latest_snapshot = None
         self.latest_analysis = None
         self._iteration_count = 0
+        self._last_history_save = 0.0
+        self._last_prune = 0.0
+        self._last_threat_level: Optional[str] = None
+        self._new_level_count = 0
+        self.recent_samples = deque(maxlen=60)  # five minutes, for the dial and the chart
+        self._last_mode: Optional[str] = None
+        self._injected_intelligence: Dict[str, Any] = {}
         
         # Instantiate Intelligence Layer
         self.baseline_engine = BaselineEngine(window_size=60)
@@ -138,13 +151,63 @@ class MonitorLoop:
         """Single tick for testing or immediate execution."""
         return self._execute_tick()
 
+    def inject_intelligence(self, payload: Dict[str, Any]) -> None:
+        """Override parts of the next tick's intelligence. Autonomy will only simulate."""
+        with self._lock:
+            self._injected_intelligence.update(payload)
+
+    def _take_injected(self) -> Dict[str, Any]:
+        with self._lock:
+            injected, self._injected_intelligence = self._injected_intelligence, {}
+        return injected
+
+    def _record_history(self, snapshot, threat_data: Dict[str, Any]) -> None:
+        """Persist trend data and notable changes. Must never break the tick."""
+        try:
+            now = time.time()
+            # Replaced, not appended to: a request may be reading the old one.
+            self.recent_samples = deque(
+                [*self.recent_samples, {"timestamp": now, "cpu_percent": snapshot.cpu_percent, "memory_percent": snapshot.memory_percent}],
+                maxlen=60,
+            )
+            if now - self._last_history_save >= HISTORY_INTERVAL_SECONDS:
+                save_snapshot(snapshot)
+                self._last_history_save = now
+            if now - self._last_prune >= PRUNE_INTERVAL_SECONDS:
+                prune_history()
+                self._last_prune = now
+
+            level = str(threat_data.get("level", "SAFE"))
+            self._last_threat_level = self._last_threat_level or level
+            # A level has to last before it is worth telling: short spikes are normal.
+            self._new_level_count = self._new_level_count + 1 if level != self._last_threat_level else 0
+            if self._new_level_count >= LEVEL_CONFIRMATIONS:
+                self._last_threat_level = level
+                self._new_level_count = 0
+                readings = f"processor {snapshot.cpu_percent:.0f}%, memory {snapshot.memory_percent:.0f}%"
+                log_timeline_event(
+                    "threat",
+                    "success" if level == "SAFE" else "warning",
+                    "Load is back to normal" if level == "SAFE" else f"The PC is busier than usual ({readings})",
+                    {"threat_score": threat_data.get("threat_score"), "cpu": snapshot.cpu_percent, "ram": snapshot.memory_percent, "level": level},
+                )
+
+            mode = get_current_mode()
+            if self._last_mode is not None and mode != self._last_mode:
+                log_timeline_event("mode", "config", f"Mode changed from {self._last_mode.capitalize()} to {mode.capitalize()}")
+            self._last_mode = mode
+        except Exception as e:
+            logger.error(f"[History Error] {e}")
+
     def run_forever(self):
         while not self._stop_event.is_set():
+            started = time.monotonic()
             try:
                 self._execute_tick()
             except Exception as e:
                 logger.error(f"[MonitorLoop Error] {e}")
-            self._stop_event.wait(self.interval)
+            # Keep a steady rhythm: the tick's own duration counts toward the interval.
+            self._stop_event.wait(max(0.5, self.interval - (time.monotonic() - started)))
 
     def _execute_tick(self) -> Dict[str, Any]:
         logger.info("Tick executing")
@@ -193,7 +256,8 @@ class MonitorLoop:
                 timestamp=snapshot.timestamp,
             )
 
-            if thermal_data.get("velocity") == "spiking":
+            thermal_is_estimate = thermal_data.get("confidence") == "low"
+            if thermal_data.get("velocity") == "spiking" and not thermal_is_estimate:
                 # Hook thermal spikes into causal graph.
                 self.causal_engine.emit_event(
                     event_type="THERMAL",
@@ -217,6 +281,9 @@ class MonitorLoop:
             thermal_prediction = self.thermal_predictor.predict()
 
             prediction_risk = str(thermal_prediction.get("risk", "SAFE")).upper()
+            if thermal_is_estimate and prediction_risk in {"HIGH", "CRITICAL"}:
+                prediction_risk = ESTIMATED_RISK_CAP
+                thermal_prediction["risk"] = prediction_risk
             if prediction_risk in {"HIGH", "CRITICAL"}:
                 event_payload = {
                     "event": "THERMAL_PREDICTION_ALERT",
@@ -315,13 +382,21 @@ class MonitorLoop:
                 "diagnostic_report": jsonable_encoder(analysis),
             }
             
+            self._record_history(snapshot, threat_data)
+
             # Phase 3: Autonomy Loop
-            autonomy_result = self.autonomy_orchestrator.tick(self.latest_intelligence)
+            injected = self._take_injected()
+            self.latest_intelligence.update(injected)
+            autonomy_result = self.autonomy_orchestrator.tick(
+                self.latest_intelligence, force_dry_run=bool(injected)
+            )
             self.latest_autonomy_state = autonomy_result
             
-            # Periodic System Mode Enforcement (every 10 ticks / approx 50s)
+            # Periodic System Mode Enforcement (every 10 ticks / approx 50s).
+            # Only re-applies a mode the user explicitly chose; the default mode
+            # must never change power plans or priorities on its own.
             self._iteration_count += 1
-            if self._iteration_count % 10 == 0:
+            if self._iteration_count % 10 == 0 and is_user_selected_mode():
                 current_mode = get_current_mode()
                 predicted_risk = str(
                     thermal_prediction.get("risk", "SAFE")

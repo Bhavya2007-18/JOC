@@ -45,6 +45,38 @@ KNOWN_SAFE_PROCESSES = {
     "pythonw.exe",
 }
 
+# Windows components that only ever run from the Windows folder.
+WINDOWS_ONLY_PROCESSES = {
+    "svchost.exe",
+    "explorer.exe",
+    "dwm.exe",
+    "services.exe",
+    "wininit.exe",
+    "lsass.exe",
+    "csrss.exe",
+    "smss.exe",
+    "winlogon.exe",
+    "sihost.exe",
+    "ctfmon.exe",
+    "taskhostw.exe",
+    "runtimebroker.exe",
+    "dllhost.exe",
+    "spoolsv.exe",
+    "audiodg.exe",
+    "fontdrvhost.exe",
+    "taskmgr.exe",
+}
+
+# Known names that legitimately exist as unsigned builds (portable, conda, nvm, ...).
+UNSIGNED_BUILDS_EXPECTED = {
+    "python.exe",
+    "pythonw.exe",
+    "node.exe",
+    "java.exe",
+    "git.exe",
+    "git-bash.exe",
+}
+
 FOREGROUND_APPS = {
     "chrome.exe",
     "msedge.exe",
@@ -67,6 +99,7 @@ KNOWN_NETWORK_APPS = {
 
 IGNORE_SYSTEM_PROCESSES = {
     "memcompression",
+    "secure system",
     "system",
     "idle",
     "registry",
@@ -109,6 +142,7 @@ IDLE_RAM_THRESHOLD_MB = 300.0
 
 # Risk weights
 RISK_WEIGHTS = {
+    "masquerading_process": 40,
     "suspicious_process": 25,
     "high_cpu_process": 20,
     "high_ram_process": 20,

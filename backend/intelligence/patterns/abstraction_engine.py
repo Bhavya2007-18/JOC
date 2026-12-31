@@ -19,8 +19,8 @@ class AbstractionEngine:
 
     def _is_spike(self, cpu_z, ram_z, cpu_trend, ram_trend) -> tuple[bool, str]:
         """Returns (is_spike, dominant_resource)"""
-        cpu_spike = cpu_z is not None and abs(cpu_z) >= self.Z_SPIKE_THRESHOLD and cpu_trend in ("rising_fast",)
-        ram_spike = ram_z is not None and abs(ram_z) >= self.Z_SPIKE_THRESHOLD and ram_trend in ("rising_fast",)
+        cpu_spike = cpu_z is not None and cpu_z >= self.Z_SPIKE_THRESHOLD and cpu_trend in ("rising_fast",)
+        ram_spike = ram_z is not None and ram_z >= self.Z_SPIKE_THRESHOLD and ram_trend in ("rising_fast",)
         if cpu_spike and ram_spike: return True, "combined"
         if cpu_spike: return True, "cpu"
         if ram_spike: return True, "memory"
@@ -28,8 +28,8 @@ class AbstractionEngine:
 
     def _is_leak(self, cpu_z, ram_z, cpu_trend, ram_trend) -> tuple[bool, str]:
         """Gradual rise below spike threshold"""
-        cpu_leak = cpu_z is not None and self.Z_LEAK_THRESHOLD <= abs(cpu_z) < self.Z_SPIKE_THRESHOLD and cpu_trend == "rising"
-        ram_leak = ram_z is not None and self.Z_LEAK_THRESHOLD <= abs(ram_z) < self.Z_SPIKE_THRESHOLD and ram_trend == "rising"
+        cpu_leak = cpu_z is not None and self.Z_LEAK_THRESHOLD <= cpu_z < self.Z_SPIKE_THRESHOLD and cpu_trend == "rising"
+        ram_leak = ram_z is not None and self.Z_LEAK_THRESHOLD <= ram_z < self.Z_SPIKE_THRESHOLD and ram_trend == "rising"
         if cpu_leak and ram_leak: return True, "combined"
         if cpu_leak: return True, "cpu"
         if ram_leak: return True, "memory"
@@ -46,8 +46,8 @@ class AbstractionEngine:
     def _is_burst(self, cpu_z, ram_z) -> bool:
         """High z-score this tick, low z-score last tick (sudden spike that appeared fast)"""
         if self._prev_cpu_z is None: return False
-        cpu_burst = abs(cpu_z or 0) >= self.Z_SPIKE_THRESHOLD and abs(self._prev_cpu_z or 0) < 1.0
-        ram_burst = abs(ram_z or 0) >= self.Z_SPIKE_THRESHOLD and abs(self._prev_ram_z or 0) < 1.0
+        cpu_burst = (cpu_z or 0) >= self.Z_SPIKE_THRESHOLD and abs(self._prev_cpu_z or 0) < 1.0
+        ram_burst = (ram_z or 0) >= self.Z_SPIKE_THRESHOLD and abs(self._prev_ram_z or 0) < 1.0
         return cpu_burst or ram_burst
 
     def classify(self, cpu: float, ram: float, baseline_data: dict, pred_data: dict) -> dict:
@@ -83,7 +83,7 @@ class AbstractionEngine:
         if is_spike:
             ptype, resource = "spike", spike_res
         elif is_burst:
-            ptype, resource = "burst", "cpu" if abs(cpu_z or 0) > abs(ram_z or 0) else "memory"
+            ptype, resource = "burst", "cpu" if (cpu_z or 0) > (ram_z or 0) else "memory"
         elif is_osc:
             ptype, resource = "oscillation", "combined"
         elif is_leak:

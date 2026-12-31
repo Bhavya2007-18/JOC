@@ -62,8 +62,11 @@ class IntelligenceEngine:
 			return f"{', '.join(names[:-1])}, or {names[-1]}"
 
 		def _build_suggestion(affected_processes: List[dict], generic_suggestion: str) -> str:
-			if affected_processes:
-				names = [p["name"] for p in affected_processes]
+			names = [
+				p["name"] for p in affected_processes
+				if p["name"].lower().replace(".exe", "") not in CRITICAL_PROCESSES
+			]
+			if names:
 				if len(names) == 1:
 					return f"Consider closing {names[0]}"
 				if len(names) == 2:
@@ -71,8 +74,13 @@ class IntelligenceEngine:
 				return f"Consider closing {', '.join(names[:-1])}, or {names[-1]}"
 			return generic_suggestion
 
+		# Windows itself and the antivirus are never something the user can act on.
+		app_processes = [
+			process for process in snapshot.top_processes
+			if process.name.lower().replace(".exe", "") not in CRITICAL_PROCESSES
+		]
 		top_cpu_processes = sorted(
-			snapshot.top_processes,
+			app_processes,
 			key=lambda process: process.cpu_percent,
 			reverse=True,
 		)[:2]
@@ -85,7 +93,7 @@ class IntelligenceEngine:
 		)
 
 		top_memory_processes = sorted(
-			snapshot.top_processes,
+			app_processes,
 			key=lambda process: process.memory_mb,
 			reverse=True,
 		)[:2]
@@ -102,7 +110,7 @@ class IntelligenceEngine:
 				title="Abnormal CPU Usage Detected",
 				cause="CPU usage deviates significantly from recent baseline",
 				explanation="CPU usage is significantly higher than usual behavior",
-				confidence=min(1.0, abs(cpu_z) / 3.0),
+				confidence=min(1.0, cpu_z / 3.0),
 				affected_processes=affected_cpu_processes,
 				suggestion="Inspect recent workload spikes and high-CPU processes",
 				evidence={
@@ -123,7 +131,7 @@ class IntelligenceEngine:
 				title="Abnormal Memory Usage Detected",
 				cause="Memory usage deviates significantly from recent baseline",
 				explanation="Memory usage is significantly higher than usual behavior",
-				confidence=min(1.0, abs(memory_z) / 3.0),
+				confidence=min(1.0, memory_z / 3.0),
 				affected_processes=affected_memory_processes,
 				suggestion="Inspect recent memory growth and high-memory processes",
 				evidence={
@@ -163,8 +171,8 @@ class IntelligenceEngine:
 			cpu_suggested_actions.append(
 				ActionSuggestion(
 					action_type=ActionType.SYSTEM_TWEAK,
-					target="high_performance_mode",
-					description="Enable high performance mode to improve CPU performance",
+					target="performance_boost",
+					description="Lower the priority of busy background apps",
 					risk_level=RiskLevel.MODERATE,
 					reversible=True,
 					parameters={},
@@ -259,12 +267,12 @@ class IntelligenceEngine:
 			memory_suggested_actions.append(
 				ActionSuggestion(
 					action_type=ActionType.SYSTEM_TWEAK,
-					target="reduce_visual_effects",
-					description="Reduce UI animations to lower memory usage",
+					target="clean_ram",
+					description="Take back memory that apps hold but do not use",
 					risk_level=RiskLevel.SAFE,
-					reversible=True,
+					reversible=False,
 					parameters={},
-					estimated_impact="Reduces RAM usage and improves responsiveness",
+					estimated_impact="Frees memory right away",
 				)
 			)
 			memory_evidence = {"memory_percent": snapshot.memory_percent}
@@ -496,27 +504,8 @@ class IntelligenceEngine:
 				for process in snapshot.top_processes[:3]
 			]
 
+			# Closing one arbitrary app does not fix a high process count.
 			process_count_actions: List[ActionSuggestion] = []
-			safe_process = None
-			for process in snapshot.top_processes:
-				process_name = process.name.lower().replace(".exe", "")
-				if process_name not in CRITICAL_PROCESSES:
-					safe_process = process
-					break
-
-			if safe_process is not None:
-				process_count_actions.append(
-					ActionSuggestion(
-						action_type=ActionType.KILL_PROCESS,
-						target=safe_process.name,
-						description=f"Close {safe_process.name} to reduce background load",
-						risk_level=RiskLevel.MODERATE,
-						reversible=False,
-						parameters={"pid": safe_process.pid},
-						estimated_impact="Immediate reduction in process count pressure",
-					)
-				)
-
 			process_count_actions.append(
 				ActionSuggestion(
 					action_type=ActionType.SYSTEM_TWEAK,
@@ -773,6 +762,13 @@ class IntelligenceEngine:
 			"memory_percent": snapshot.memory_percent,
 			"disk_percent": snapshot.disk_percent,
 			"process_count": snapshot.process_count,
+			"network_bytes_per_sec": round(
+				(snapshot.net_bytes_sent_per_sec or 0.0) + (snapshot.net_bytes_recv_per_sec or 0.0)
+			),
+			"top_memory_apps": snapshot.top_memory_apps,
+			"top_cpu_apps": snapshot.top_cpu_apps,
+			"memory_total_mb": snapshot.memory_total_mb,
+			"disk_total_mb": round(snapshot.disk_total / (1024 * 1024)),
 		}
 
 		changes_detected: List[dict] = []

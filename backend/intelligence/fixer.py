@@ -33,6 +33,11 @@ class FixEngine:
         else:
             status = "success"
             
+        # The pre-run process list is large and never read back.
+        meta = result.get("meta") if isinstance(result, dict) else None
+        if isinstance(meta, dict) and "snapshot" in meta:
+            result = {**result, "meta": {key: value for key, value in meta.items() if key != "snapshot"}}
+
         return ActionRecord(
             action_id=str(uuid.uuid4()),
             action_type=action_type,
@@ -163,7 +168,7 @@ class FixEngine:
 
         # Create a full system checkpoint if not a dry run
         checkpoint_id = None
-        if not context.dry_run:
+        if not context.simulated:
             checkpoint_id = rollback_manager.capture_system_profile()
 
         result = execute_tweak(
@@ -173,7 +178,7 @@ class FixEngine:
         )
         
         tweak = get_tweak(tweak_name)
-        is_preview = bool(result.get("simulated", dry_run))
+        is_preview = bool(result.get("simulated", context.simulated))
         is_reversible = bool(getattr(tweak, "reversible", False)) and not is_preview
         
         record = self._build_action_record(
@@ -187,7 +192,10 @@ class FixEngine:
                 "checkpoint_id": checkpoint_id,
             },
         )
-        self.store.add_action(record)
+        # A preview the user asked for changes nothing. Storing it would push out
+        # changes that can still be undone.
+        if not (dry_run and is_preview):
+            self.store.add_action(record)
         return {
             "action_id": record.action_id,
             "result": result

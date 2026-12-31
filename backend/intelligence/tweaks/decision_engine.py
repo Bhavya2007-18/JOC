@@ -39,7 +39,7 @@ class TweakDecisionEngine:
         power_plugged = metrics["power_plugged"]
 
         recommended = None
-        reason = "System appears balanced. No urgent protocol shift required."
+        reason = "Your PC is balanced. Nothing needs changing right now."
         confidence = 0.65
 
         # Priority order intentionally prefers power safety when unplugged.
@@ -49,19 +49,19 @@ class TweakDecisionEngine:
             and float(battery) <= self.thresholds.stealth_battery_low
         ):
             recommended = "battery_saver"
-            reason = f"Battery is low ({battery}%) while unplugged. Stealth Mode is recommended."
+            reason = f"Battery is low ({battery}%) and the PC is unplugged."
             confidence = 0.96
         elif memory >= self.thresholds.memory_flush_pressure:
             recommended = "clean_ram"
-            reason = f"Memory pressure is high ({memory:.1f}%). Memory Flush is recommended."
+            reason = f"Memory is {memory:.0f}% full."
             confidence = 0.91
         elif cpu >= self.thresholds.combat_cpu_high:
             recommended = "gaming_boost"
-            reason = f"CPU pressure is very high ({cpu:.1f}%). Combat Mode is recommended."
+            reason = f"The processor is at {cpu:.0f}%."
             confidence = 0.88
         elif cpu >= self.thresholds.neural_cpu_pressure:
             recommended = "performance_boost"
-            reason = f"CPU load is elevated ({cpu:.1f}%). Neural Sync can rebalance workloads."
+            reason = f"The processor is at {cpu:.0f}% and background apps are part of it."
             confidence = 0.82
 
         return {

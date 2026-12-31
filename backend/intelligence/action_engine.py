@@ -289,45 +289,15 @@ class ActionEngine:
 		}
 
 	def _clear_cache(self, target: str, pid: int = None, context: Optional[ExecutionContext] = None) -> Dict[str, Any]:
-		simulated = context.simulated if context else bool(DRY_RUN)
-		if simulated:
-			return {"status": "simulated", "params": {"strategy": "aggressive", "cleared_mb": 0}}
+		context = context or ExecutionContext.from_request()
+		if context.simulated:
+			return {"status": "simulated", "params": {"strategy": "stale_temp_files", "cleared_mb": 0}}
 		
-		import subprocess
-		import os
-		freed_bytes = 0
-		
-		# 1. Clear Windows temp files
-		temp_dirs = [os.environ.get("TEMP", ""), os.environ.get("TMP", "")]
-		for temp_dir in temp_dirs:
-			if temp_dir and os.path.exists(temp_dir):
-				for f in os.listdir(temp_dir):
-					try:
-						path = os.path.join(temp_dir, f)
-						if os.path.isfile(path):
-							size = os.path.getsize(path)
-							os.remove(path)
-							freed_bytes += size
-					except (PermissionError, OSError):
-						pass
-		
-		# 2. Flush DNS cache
-		try:
-			subprocess.run(["ipconfig", "/flushdns"], capture_output=True, shell=True, timeout=5)
-		except Exception:
-			pass
-		
-		# 3. Trim working sets of non-critical processes
-		for proc in psutil.process_iter(['pid', 'name']):
-			try:
-				name = (proc.info.get("name") or "").lower()
-				if name not in PROTECTED_PROCESSES:
-					proc.memory_info()  # Force working set evaluation
-			except (psutil.NoSuchProcess, psutil.AccessDenied):
-				pass
-		
-		freed_mb = round(freed_bytes / (1024 * 1024), 2)
-		return {"status": "executed", "params": {"strategy": "aggressive", "cleared_mb": freed_mb}}
+		from services.optimizer.cleanup import run_cleanup
+
+		result = run_cleanup(context=context)
+		freed_mb = round(result["total_bytes_freed"] / (1024 * 1024), 2)
+		return {"status": "executed", "params": {"strategy": "stale_temp_files", "cleared_mb": freed_mb}}
 
 	def _rate_limit(self, target: str, pid: int = None, context: Optional[ExecutionContext] = None) -> Dict[str, Any]:
 		simulated = context.simulated if context else bool(DRY_RUN)

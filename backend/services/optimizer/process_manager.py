@@ -41,6 +41,7 @@ _PROTECTED_NAMES = {
     "dwm",
     "smss",
     "memcompression",
+    "secure system",
     "registry",
     "fontdrvhost",
     "lsaiso",
@@ -55,16 +56,15 @@ _PROTECTED_NAMES = {
     "wudfhost",
 }
 
+def is_protected(pid: int, name: Optional[str]) -> bool:
+    return pid in _PROTECTED_PIDS or (name or "").lower().replace(".exe", "") in _PROTECTED_NAMES
+
+
 def _is_protected_process(proc: psutil.Process) -> bool:
     try:
-        if proc.pid in _PROTECTED_PIDS:
-            return True
-        name = (proc.name() or "").lower().replace(".exe", "")
-        if name in _PROTECTED_NAMES:
-            return True
+        return is_protected(proc.pid, proc.name())
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return True
-    return False
 
 
 def _ensure_protected_set() -> None:
@@ -134,12 +134,12 @@ def kill_process_safe(pid: int, context: Optional[ExecutionContext] = None, dry_
     proc, protected, reason = _prepare_process(pid)
     if proc is None:
         logger.warning("Kill rejected for pid=%s: %s", pid, reason)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else reason
+        message = reason
         return {
             "pid": pid,
             "name": "",
             "action": "kill",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": False,
@@ -178,12 +178,12 @@ def kill_process_safe(pid: int, context: Optional[ExecutionContext] = None, dry_
 
     if protected:
         logger.warning("Kill rejected for protected process pid=%s name=%s", pid, name)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else "Protected process; kill not allowed"
+        message = "Protected process; kill not allowed"
         return {
             "pid": pid,
             "name": name,
             "action": "kill",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": True,
@@ -237,12 +237,12 @@ def kill_process_safe(pid: int, context: Optional[ExecutionContext] = None, dry_
         }
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess) as exc:
         logger.error("Failed to terminate pid=%s: %s", pid, exc)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else "Failed to terminate process"
+        message = "Failed to terminate process"
         return {
             "pid": pid,
             "name": name,
             "action": "kill",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": False,
@@ -276,12 +276,12 @@ def change_process_priority_safe(pid: int, priority: int, context: Optional[Exec
     if proc is None:
         risk_info = _compute_risk("priority", False, None)
         logger.warning("Priority change rejected for pid=%s: %s", pid, reason)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else reason
+        message = reason
         return {
             "pid": pid,
             "name": "",
             "action": "priority",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": False,
@@ -303,12 +303,12 @@ def change_process_priority_safe(pid: int, priority: int, context: Optional[Exec
 
     if protected:
         logger.warning("Priority change rejected for protected process pid=%s name=%s", pid, name)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else "Protected process; priority change not allowed"
+        message = "Protected process; priority change not allowed"
         return {
             "pid": pid,
             "name": name,
             "action": "priority",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": True,
@@ -359,12 +359,12 @@ def change_process_priority_safe(pid: int, priority: int, context: Optional[Exec
         }
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, ValueError) as exc:
         logger.error("Failed to change priority for pid=%s: %s", pid, exc)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else "Failed to change priority"
+        message = "Failed to change priority"
         return {
             "pid": pid,
             "name": name,
             "action": "priority",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": False,
@@ -384,12 +384,12 @@ def suspend_process_safe(pid: int, context: Optional[ExecutionContext] = None, d
     if proc is None:
         risk_info = _compute_risk("suspend", False, None)
         logger.warning("Suspend rejected for pid=%s: %s", pid, reason)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else reason
+        message = reason
         return {
             "pid": pid,
             "name": "",
             "action": "suspend",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": False,
@@ -409,12 +409,12 @@ def suspend_process_safe(pid: int, context: Optional[ExecutionContext] = None, d
 
     if protected:
         logger.warning("Suspend rejected for protected process pid=%s name=%s", pid, name)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else "Protected process; suspend not allowed"
+        message = "Protected process; suspend not allowed"
         return {
             "pid": pid,
             "name": name,
             "action": "suspend",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": True,
@@ -463,12 +463,12 @@ def suspend_process_safe(pid: int, context: Optional[ExecutionContext] = None, d
         }
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError) as exc:
         logger.error("Failed to suspend pid=%s: %s", pid, exc)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else "Failed to suspend process"
+        message = "Failed to suspend process"
         return {
             "pid": pid,
             "name": name,
             "action": "suspend",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": False,
@@ -488,12 +488,12 @@ def resume_process_safe(pid: int, context: Optional[ExecutionContext] = None, dr
     if proc is None:
         risk_info = _compute_risk("resume", False, None)
         logger.warning("Resume rejected for pid=%s: %s", pid, reason)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else reason
+        message = reason
         return {
             "pid": pid,
             "name": "",
             "action": "resume",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": False,
@@ -554,12 +554,12 @@ def resume_process_safe(pid: int, context: Optional[ExecutionContext] = None, dr
         }
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError) as exc:
         logger.error("Failed to resume pid=%s: %s", pid, exc)
-        message = "Simulated action (DRY RUN)" if effective_dry_run else "Failed to resume process"
+        message = "Failed to resume process"
         return {
             "pid": pid,
             "name": name,
             "action": "resume",
-            "success": True if effective_dry_run else False,
+            "success": False,
             "message": message,
             "dry_run": effective_dry_run,
             "protected": protected,

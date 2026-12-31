@@ -68,7 +68,7 @@ class ExecutionGuard:
         # We only hard-block if admin is mandatory for the operation's safety,
         # which is not the case yet; we warn and enforce truthful partial status.
         if report.admin_required and not admin_used and context.mode != "preview":
-            report.warnings.append("Admin privileges are unavailable; execution may be partial.")
+            report.warnings.append("JOC is not running as administrator, so some steps are skipped.")
             report.reasons.append("admin_missing")
         return report
 
@@ -101,11 +101,11 @@ class ExecutionGuard:
             report.blocked = True
             report.reasons.append("cpu_overload_block")
             report.warnings.append(
-                f"CPU is already at {cpu:.1f}%. Blocking Combat Mode to avoid instability."
+                f"The processor is already at {cpu:.0f}%. Wait for it to drop, then try again."
             )
         elif cpu >= self.CPU_WARN_THRESHOLD:
             report.warnings.append(
-                f"High CPU load detected ({cpu:.1f}%). Proceeding may have reduced impact."
+                f"The processor is busy ({cpu:.0f}%), so this may help less than usual."
             )
             report.reasons.append("cpu_high_warn")
         return report

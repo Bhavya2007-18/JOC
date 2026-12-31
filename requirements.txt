@@ -1,8 +1,11 @@
 fastapi
 uvicorn
+websockets
 pydantic
 psutil
-numpy
-matplotlib
 pywebview
 pyinstaller
+# Real temperatures (otherwise JOC shows an estimate):
+# NVIDIA GPUs, and CPUs when LibreHardwareMonitor is running.
+nvidia-ml-py
+wmi; sys_platform == "win32"

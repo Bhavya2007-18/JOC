@@ -19,4 +19,5 @@ def compute_z_score(current_value: float, history: List[float]) -> float:
 
 
 def is_anomaly(z_score: float, threshold: float = 2.0) -> bool:
-    return abs(z_score) > threshold
+    """True when usage is unusually high. Unusually low usage is not a problem."""
+    return z_score > threshold

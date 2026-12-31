@@ -1,6 +1,7 @@
 import sqlite3
 import json
 import time
+from dataclasses import asdict, is_dataclass
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -75,6 +76,29 @@ def get_setting(key: str, default: str = None) -> str:
     return row["value"] if row else default
 
 
+SNAPSHOT_RETENTION_SECONDS = 7 * 86400
+TIMELINE_RETENTION_SECONDS = 30 * 86400
+
+
+def prune_history(now: float = None):
+    """Drop old history so the database does not grow forever."""
+    now = time.time() if now is None else now
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM snapshots WHERE timestamp < ?", (now - SNAPSHOT_RETENTION_SECONDS,))
+        conn.execute("DELETE FROM timeline_events WHERE timestamp < ?", (now - TIMELINE_RETENTION_SECONDS,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _snapshot_to_dict(snapshot) -> dict:
+    data = asdict(snapshot) if is_dataclass(snapshot) else dict(snapshot.__dict__)
+    # Several hundred services, almost never different from one snapshot to the next.
+    data.pop("services", None)
+    return data
+
+
 def save_snapshot(snapshot):
     conn = get_connection()
     cursor = conn.cursor()
@@ -87,11 +111,29 @@ def save_snapshot(snapshot):
         snapshot.cpu_percent,
         snapshot.memory_percent,
         snapshot.process_count,
-        json.dumps(snapshot.__dict__, default=str)
+        json.dumps(_snapshot_to_dict(snapshot), default=str)
     ))
 
     conn.commit()
     conn.close()
+
+
+def load_usage(since: float, max_points: int = 240) -> list:
+    """Processor and memory use since a moment, averaged into at most about max_points."""
+    bucket = max(1.0, (time.time() - since) / max_points)
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT AVG(timestamp) AS timestamp, AVG(cpu_percent) AS cpu_percent, AVG(memory_percent) AS memory_percent
+            FROM snapshots WHERE timestamp >= ?
+            GROUP BY CAST((timestamp - ?) / ? AS INTEGER) ORDER BY 1
+            """,
+            (since, since, bucket),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(row) for row in rows]
 
 
 def load_recent_snapshots(limit=20):

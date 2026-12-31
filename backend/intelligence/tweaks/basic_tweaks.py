@@ -4,25 +4,36 @@ import ctypes
 import subprocess
 import os
 import logging
-import time
 from typing import Dict, List, Optional
 
 import psutil
 
+from intelligence.constants import CRITICAL_PROCESSES as PROTECTED_NAMES
 from ..models import RiskLevel
 from .base import SystemTweak
 from .context import ExecutionContext
 from .registry import register_tweak
+from .restore import (
+    get_active_power_guid,
+    get_foreground_pid,
+    lower_priority,
+    names,
+    raw_effects,
+    restore_priorities,
+    set_power_plan,
+    set_priority,
+)
+from utils.process_sampler import sample_processes
 
 logger = logging.getLogger(__name__)
 
+ULTIMATE_PERFORMANCE_GUID = "e9a42b02-d5df-448d-aa00-03f14749eb61"
+HIGH_PERFORMANCE_GUID = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+POWER_SAVER_GUID = "a1841308-3541-4fab-bc81-f71556f20b4a"
+MAX_LOWERED_PROCESSES = 50
+
 # Critical system processes that should NEVER be killed or lowered in priority
-CRITICAL_PROCESSES = [
-    "explorer.exe", "winlogon.exe", "csrss.exe", "services.exe",
-    "lsass.exe", "system", "svchost.exe", "system idle process",
-    "registry", "smss.exe", "wininit.exe", "dwm.exe",
-    "memcompression", "fontdrvhost.exe", "lsaiso.exe",
-]
+CRITICAL_PROCESSES = {f"{name}{suffix}" for name in PROTECTED_NAMES for suffix in ("", ".exe")}
 
 # Processes that are safe to kill/suspend for gaming performance
 GAMING_KILLABLE = [
@@ -60,6 +71,13 @@ def _is_admin() -> bool:
         return False
 
 
+def _is_service_running(name: str) -> bool:
+    try:
+        return psutil.win_service_get(name).status() == "running"
+    except (psutil.Error, OSError, AttributeError):
+        return False
+
+
 def _purge_standby_list() -> (bool, str):
     """
     Purges Windows standby memory list via NtSetSystemInformation.
@@ -84,17 +102,6 @@ def _purge_standby_list() -> (bool, str):
         return False, f"Standby purge error: {str(exc)}"
 
 
-def _get_foreground_pid() -> Optional[int]:
-    try:
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
-        if not hwnd:
-            return None
-        pid = ctypes.c_ulong()
-        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        return int(pid.value) if pid.value else None
-    except Exception:
-        return None
-
 # ─── COMBAT MODE ─────────────────────────────────────────────────────────────
 
 class GamingBoost(SystemTweak):
@@ -109,7 +116,8 @@ class GamingBoost(SystemTweak):
             lowered: List[dict] = []
             boosted: Optional[dict] = None
             failed: List[dict] = []
-            priority_snapshot: Dict[str, int] = {}
+            priority_snapshot: Dict[str, dict] = {}
+            previous_power_guid = get_active_power_guid()
             boosted_selection = "memory_fallback"
 
             is_dry = context.dry_run
@@ -130,6 +138,7 @@ class GamingBoost(SystemTweak):
                     failed.append({"name": "process_kill", "error": str(e)})
 
             # 2. CPU Priority Management
+            rss_by_pid = {sample.pid: sample.rss_bytes for sample in sample_processes()}
             app_candidates = []
             for proc in psutil.process_iter(["pid", "name"]):
                 try:
@@ -140,65 +149,56 @@ class GamingBoost(SystemTweak):
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
             
+            app_candidates.sort(key=lambda p: rss_by_pid.get(p.pid, 0), reverse=True)
+
             if app_candidates:
-                foreground_pid = _get_foreground_pid()
-                top_proc = None
-                if foreground_pid:
-                    for candidate in app_candidates:
-                        if candidate.pid == foreground_pid:
-                            top_proc = candidate
-                            boosted_selection = "foreground_window"
-                            break
-
-                # Fallback: largest memory process when active window process is unavailable
-                if top_proc is None:
-                    app_candidates.sort(key=lambda p: p.memory_info().rss if p.is_running() else 0, reverse=True)
+                foreground_pid = get_foreground_pid()
+                top_proc = next((p for p in app_candidates if p.pid == foreground_pid), None)
+                if top_proc is not None:
+                    boosted_selection = "foreground_window"
+                else:
+                    # Largest memory process when the active window process is unavailable
                     top_proc = app_candidates[0]
-                
-                try:
-                    old_priority = top_proc.nice()
-                    if not is_dry:
-                        top_proc.nice(psutil.HIGH_PRIORITY_CLASS)
-                        priority_snapshot[str(top_proc.pid)] = int(old_priority)
-                    boosted = _get_process_info(top_proc)
-                except Exception:
-                    pass
 
-                # Starve others
-                for proc in app_candidates[1:50]: # Limit scale
+                try:
+                    top_name = top_proc.name().lower()
+                    if not is_dry:
+                        set_priority(top_proc, psutil.HIGH_PRIORITY_CLASS, priority_snapshot)
+                    boosted = _get_process_info(top_proc)
+                except psutil.Error:
+                    top_name = ""
+
+                # Starve others, but never the boosted app or its own helper processes
+                others = [
+                    p for p in app_candidates
+                    if p.pid != top_proc.pid and (p.info.get("name") or "").lower() != top_name
+                ]
+                for proc in others[:MAX_LOWERED_PROCESSES]:
                     try:
-                        old_priority = proc.nice()
-                        if not is_dry:
-                            proc.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
-                            priority_snapshot[str(proc.pid)] = int(old_priority)
+                        if not is_dry and not lower_priority(
+                            proc, psutil.BELOW_NORMAL_PRIORITY_CLASS, priority_snapshot
+                        ):
+                            continue
                         info = _get_process_info(proc)
                         if info:
                             lowered.append(info)
-                    except Exception:
+                    except (psutil.Error, OSError):
                         continue
 
             # 3. Power Plan Override
-            power_result = "Skipped"
             if not is_dry:
-                try:
-                    # Ultimate Performance GUID
-                    res = subprocess.run(
-                        ["powercfg", "/setactive", "e9a42b02-d5df-448d-aa00-03f14749eb61"],
-                        capture_output=True, timeout=3
-                    )
-                    if res.returncode != 0:
-                        subprocess.run(["powercfg", "/setactive", "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"], timeout=3)
-                        power_result = "High Performance"
-                    else:
-                        power_result = "Ultimate Performance"
-                except Exception:
-                    power_result = "Default Balanced (Failed Override)"
+                if set_power_plan(ULTIMATE_PERFORMANCE_GUID):
+                    power_result = "Ultimate Performance"
+                elif set_power_plan(HIGH_PERFORMANCE_GUID):
+                    power_result = "High Performance"
+                else:
+                    power_result = "Unchanged (no performance plan on this PC)"
             else:
                 power_result = "Preview: Ultimate Performance"
 
             return {
                 "status": "success",
-                "summary": f"Combat Mode active. Boosted {boosted['name'] if boosted else 'Main Task'}. Optimized {len(lowered)} background vectors.",
+                "summary": f"Gave {boosted['name'] if boosted else 'your active app'} high priority, lowered {len(lowered)} background apps and closed {len(killed)}.",
                 "dry_run": is_dry,
                 "effects": {
                     "processes_killed": killed,
@@ -207,59 +207,43 @@ class GamingBoost(SystemTweak):
                     "boosted_selection": boosted_selection,
                     "priority_snapshot": priority_snapshot,
                     "power_plan": power_result,
+                    "previous_guid": previous_power_guid,
                     "details": [
-                        f"Allocated HIGH priority to '{boosted['name'] if boosted else 'Main Application'}'",
-                        f"Boost target selection: {boosted_selection}",
-                        f"Throttled {len(lowered)} background tasks to starvation levels",
-                        f"Purged {len(killed)} non-critical performance bottlenecks",
+                        f"{boosted['name'] if boosted else 'Your active app'} gets high priority",
+                        f"{len(lowered)} background apps get lower priority",
+                        f"{len(killed)} background apps are closed",
                         f"Power State: {power_result}",
                     ],
                 }
             }
         except Exception as e:
             logger.error(f"Combat Mode Failure: {e}")
-            return {"status": "error", "message": f"CRITICAL_FAILURE: {str(e)}", "dry_run": context.dry_run}
+            return {"status": "error", "message": f"Gaming boost failed: {e}", "dry_run": context.dry_run}
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request(mode="revert")
-        restored = 0
-        failed = 0
-        snapshot = context.snapshot or {}
-        original = snapshot.get("original_result", {}) if isinstance(snapshot, dict) else {}
-        raw_effects = (
-            original.get("effects", {}).get("raw", {})
-            if isinstance(original.get("effects", {}), dict)
-            else {}
-        )
-        priority_snapshot = raw_effects.get("priority_snapshot", {})
-        if not isinstance(priority_snapshot, dict):
-            priority_snapshot = {}
+        raw = raw_effects(context)
+        closed = names(raw.get("processes_killed") or [])
+        restored, failed = 0, []
 
-        if not context.dry_run:
-            for pid_text, old_prio in priority_snapshot.items():
-                try:
-                    proc = psutil.Process(int(pid_text))
-                    proc.nice(int(old_prio))
-                    restored += 1
-                except Exception:
-                    failed += 1
+        if not context.simulated:
+            restored, failed = restore_priorities(raw.get("priority_snapshot"))
+            previous_guid = raw.get("previous_guid")
+            if previous_guid and not set_power_plan(str(previous_guid)):
+                failed.append({"name": "power_plan", "error": f"Could not restore {previous_guid}"})
 
-        if not context.dry_run:
-            try:
-                subprocess.run(["powercfg", "/setactive", "381b4222-f694-41f0-9685-ff5bb260df2e"], timeout=3)
-            except Exception:
-                pass
+        details = [f"Restored {restored} process priorities", "Previous power plan restored"]
+        if closed:
+            details.append(f"Closed apps are not reopened: {', '.join(closed)}")
         return {
             "status": "success",
-            "message": "Combat Mode disengaged. Normal power vectors restored.",
+            "message": "Gaming boost undone. Priorities and power plan restored.",
+            "failed": failed,
             "effects": {
                 "priorities_restored": restored,
-                "priorities_restore_failed": failed,
-                "details": [
-                    f"Restored {restored} process priorities from snapshot",
-                    f"Priority restore failures: {failed}",
-                    "Balanced power profile restored",
-                ],
+                "priorities_restore_failed": len(failed),
+                "not_reopened": closed,
+                "details": details,
             },
         }
 
@@ -275,7 +259,10 @@ class BatterySaver(SystemTweak):
             context = context or ExecutionContext.from_request()
             lowered: List[dict] = []
             is_dry = context.dry_run
-            service_result = "Normal"
+            service_result = "Unchanged"
+            paused_services: List[str] = []
+            priority_snapshot: Dict[str, dict] = {}
+            previous_power_guid = get_active_power_guid()
 
             # 1. Hibernate heavy background protocols
             for proc in psutil.process_iter(["pid", "name"]):
@@ -284,63 +271,83 @@ class BatterySaver(SystemTweak):
                     if name in BATTERY_REDUCE:
                         info = _get_process_info(proc)
                         if info:
-                            if not is_dry:
-                                proc.nice(psutil.IDLE_PRIORITY_CLASS)
-                            lowered.append(info)
+                            if is_dry or lower_priority(proc, psutil.IDLE_PRIORITY_CLASS, priority_snapshot):
+                                lowered.append(info)
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
 
             # 2. Windows Update service pause
-            if not is_dry and _is_admin():
+            if not is_dry and _is_admin() and _is_service_running("wuauserv"):
                 try:
-                    subprocess.run(["sc", "stop", "wuauserv"], capture_output=True, timeout=5)
-                    service_result = "Paused"
-                except Exception:
+                    stopped = subprocess.run(["sc", "stop", "wuauserv"], capture_output=True, timeout=5)
+                    if stopped.returncode == 0:
+                        paused_services.append("wuauserv")
+                        service_result = "Paused"
+                    else:
+                        service_result = "Failed"
+                except (OSError, subprocess.SubprocessError):
                     service_result = "Failed"
             elif is_dry:
                 service_result = "Preview: Pause Suggested"
 
             # 3. Power plan switch
-            power_result = "Skipped"
             if not is_dry:
-                try:
-                    subprocess.run(["powercfg", "/setactive", "a1841308-3541-4fab-bc81-f71556f20b4a"], timeout=3)
+                if set_power_plan(POWER_SAVER_GUID):
                     power_result = "Power Saver Active"
-                except Exception:
-                    power_result = "Default Balanced"
+                else:
+                    power_result = "Unchanged (no Power Saver plan on this PC)"
             else:
                 power_result = "Preview: Power Saver"
 
             return {
                 "status": "success",
-                "summary": f"Stealth Mode engaged. {len(lowered)} tasks moved to deep idle.",
+                "summary": f"Battery saver is on. {len(lowered)} background apps now run at the lowest priority.",
                 "dry_run": is_dry,
                 "effects": {
                     "processes_lowered": lowered,
                     "processes_suspended": lowered,
+                    "priority_snapshot": priority_snapshot,
+                    "paused_services": paused_services,
+                    "previous_guid": previous_power_guid,
                     "power_plan": power_result,
                     "service_changes": service_result,
                     "details": [
-                        f"Reduced {len(lowered)} tasks to IDLE priority class (not true suspend)",
-                        f"Background Windows Update: {service_result}",
+                        f"{len(lowered)} background apps run at the lowest priority",
+                        f"Windows Update: {service_result}",
                         f"Power State: {power_result}",
-                        "Minimized telemetry sync frequency",
                     ],
                 }
             }
         except Exception as e:
-            return {"status": "error", "message": f"STEALTH_FAILURE: {str(e)}"}
+            return {"status": "error", "message": f"Battery saver failed: {e}"}
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request(mode="revert")
-        if not context.dry_run:
-            try:
-                if _is_admin():
-                    subprocess.run(["sc", "start", "wuauserv"], timeout=5)
-                subprocess.run(["powercfg", "/setactive", "381b4222-f694-41f0-9685-ff5bb260df2e"], timeout=3)
-            except Exception:
-                pass
-        return {"status": "success", "message": "Stealth Mode disengaged. High-speed sync restored."}
+        raw = raw_effects(context)
+        restored, failed = 0, []
+
+        if not context.simulated:
+            restored, failed = restore_priorities(raw.get("priority_snapshot"))
+            for service in raw.get("paused_services") or []:
+                try:
+                    started = subprocess.run(["sc", "start", str(service)], capture_output=True, timeout=5)
+                    if started.returncode != 0:
+                        failed.append({"service": service, "error": "Run JOC as Administrator to restart it"})
+                except (OSError, subprocess.SubprocessError) as exc:
+                    failed.append({"service": service, "error": str(exc)})
+            previous_guid = raw.get("previous_guid")
+            if previous_guid and not set_power_plan(str(previous_guid)):
+                failed.append({"name": "power_plan", "error": f"Could not restore {previous_guid}"})
+
+        return {
+            "status": "success",
+            "message": "Battery saver undone. Priorities and power plan restored.",
+            "failed": failed,
+            "effects": {
+                "priorities_restored": restored,
+                "details": [f"Restored {restored} process priorities", "Previous power plan restored"],
+            },
+        }
 
 # ─── NEURAL SYNC ─────────────────────────────────────────────────────────────
 
@@ -359,60 +366,57 @@ class PerformanceBoost(SystemTweak):
             # Simple heuristic threshold
             CPU_THRESHOLD = 30.0
 
-            candidates: List[psutil.Process] = []
-            for proc in psutil.process_iter(["pid", "name"]):
+            priority_snapshot: Dict[str, dict] = {}
+            skipped_pids = {0, os.getpid(), get_foreground_pid()}
+
+            for sample in sample_processes():
+                if sample.name.lower() in CRITICAL_PROCESSES:
+                    protected_count += 1
+                    continue
+                if sample.cpu_percent <= CPU_THRESHOLD or sample.pid in skipped_pids:
+                    continue
                 try:
-                    name = (proc.info.get("name") or "").lower()
-                    if name in CRITICAL_PROCESSES:
-                        protected_count += 1
+                    proc = psutil.Process(sample.pid)
+                    info = _get_process_info(proc)
+                    if not info:
                         continue
-                    candidates.append(proc)
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
-
-            # Non-blocking two-phase sample:
-            # 1) warm-up counters quickly
-            for proc in candidates:
-                try:
-                    proc.cpu_percent(interval=None)
-                except Exception:
-                    continue
-
-            # 2) single short settle delay instead of N x 100ms serial waits
-            time.sleep(0.12)
-
-            for proc in candidates:
-                try:
-                    cpu = proc.cpu_percent(interval=None)
-                    if cpu > CPU_THRESHOLD:
-                        info = _get_process_info(proc)
-                        if info:
-                            info["cpu_percent"] = round(cpu, 1)
-                            if not is_dry:
-                                proc.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
-                            lowered.append(info)
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    info["cpu_percent"] = sample.cpu_percent
+                    if is_dry or lower_priority(proc, psutil.BELOW_NORMAL_PRIORITY_CLASS, priority_snapshot):
+                        lowered.append(info)
+                except (psutil.Error, OSError):
                     continue
 
             return {
                 "status": "success",
-                "summary": f"Neural Sync optimized {len(lowered)} nodes. Shielding {protected_count} core systems.",
+                "summary": f"Lowered the priority of {len(lowered)} busy background apps.",
                 "dry_run": is_dry,
                 "effects": {
                     "processes_lowered": lowered,
                     "protected_count": protected_count,
+                    "priority_snapshot": priority_snapshot,
                     "details": [
-                        f"Normalizing {len(lowered)} resource-heavy background spikes",
-                        f"Shielded {protected_count} critical OS nodes from interference",
-                        "Redistributed system task priority for better throughput",
+                        f"{len(lowered)} busy background apps get lower priority",
+                        f"{protected_count} Windows processes left alone",
                     ],
                 }
             }
         except Exception as e:
-            return {"status": "error", "message": f"NEURAL_FAILURE: {str(e)}"}
+            return {"status": "error", "message": f"Could not lower priorities: {e}"}
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
-        return {"status": "success", "message": "Neural Sync baseline restored."}
+        context = context or ExecutionContext.from_request(mode="revert")
+        restored, failed = 0, []
+        if not context.simulated:
+            restored, failed = restore_priorities(raw_effects(context).get("priority_snapshot"))
+        return {
+            "status": "success",
+            "message": f"Restored {restored} app priorities.",
+            "failed": failed,
+            "effects": {
+                "priorities_restored": restored,
+                "details": [f"Restored {restored} process priorities"],
+            },
+        }
 
 # ─── MEMORY FLUSH ────────────────────────────────────────────────────────────
 
@@ -488,7 +492,7 @@ class CleanRAM(SystemTweak):
 
             return {
                 "status": "success",
-                "summary": f"Memory Flush complete. {freed_mb} MB recovered.",
+                "summary": f"{'Could free about' if is_dry else 'Freed'} {freed_mb} MB of memory.",
                 "dry_run": is_dry,
                 "failed": failed,
                 "effects": {
@@ -499,45 +503,44 @@ class CleanRAM(SystemTweak):
                     "estimated": is_dry,
                     "failed_count": len(failed),
                     "details": [
-                        f"Processed {len(freed_processes)} memory vectors",
-                        f"RAM load reduced from {mem_before.percent}% to {mem_after.percent}%",
-                        f"System Cache Status: {cache_result}",
-                        f"Operation failures captured: {len(failed)}",
+                        f"Asked {len(freed_processes)} apps to release unused memory",
+                        f"Memory in use: {mem_before.percent}% before, {mem_after.percent}% after",
+                        f"Windows memory cache: {cache_result}",
                     ],
                 }
             }
         except Exception as e:
-            return {"status": "error", "message": f"RAM_RECOVERY_FAILURE: {str(e)}"}
+            return {"status": "error", "message": f"Could not free memory: {e}"}
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
-        return {"status": "success", "message": "Flush is final. Memory will re-fill naturally."}
+        return {"status": "success", "message": "Nothing to undo. Apps take memory back as they need it."}
 
 # ─── REGISTRATION ─────────────────────────────────────────────────────────────
 
 register_tweak(GamingBoost(
     name="gaming_boost",
-    description="⚔️ COMBAT MODE: Purge background noise, boost main task priority, and lock performance power vectors.",
+    description="Closes background apps, gives your active app priority and switches to the fastest power plan.",
     risk_level=RiskLevel.RISKY,
     reversible=True,
 ))
 
 register_tweak(BatterySaver(
     name="battery_saver",
-    description="🕶️ STEALTH MODE: Hibernate sync protocols, throttle background threads, and enable efficiency power state.",
+    description="Runs background apps at the lowest priority, pauses Windows Update and switches to the power saver plan.",
     risk_level=RiskLevel.SAFE,
     reversible=True,
 ))
 
 register_tweak(PerformanceBoost(
     name="performance_boost",
-    description="⚡ NEURAL SYNC: Dynamic telemetry analysis and reprioritization of system resources in real-time.",
+    description="Lowers the priority of background apps that are using a lot of processor time.",
     risk_level=RiskLevel.MODERATE,
     reversible=True,
 ))
 
 register_tweak(CleanRAM(
     name="clean_ram",
-    description="💎 MEMORY FLUSH: Deep sector purge of standby memory and trimming of unused working sets.",
+    description="Asks apps to release memory they are not using and clears the Windows standby cache.",
     risk_level=RiskLevel.SAFE,
     reversible=False,
 ))

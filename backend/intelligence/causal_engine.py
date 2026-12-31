@@ -28,7 +28,7 @@ class CausalEngine:
     # Time window (in seconds) to look backward for causes when a spike occurs
     _TEMPORAL_WINDOW = 15.0
     
-    # The absolute z-score threshold required to register a system-wide "spike" event
+    # The z-score above baseline required to register a system-wide "spike" event
     _Z_SPIKE_THRESHOLD = 2.0
     
     def __init__(self) -> None:
@@ -68,12 +68,12 @@ class CausalEngine:
                 self._record_event(now, "PROCESS", name, {"cpu": p_cpu, "ram": p_ram})
 
         # 2. Detect & link CPU spike
-        if cpu_z is not None and abs(cpu_z) > self._Z_SPIKE_THRESHOLD:
+        if cpu_z is not None and cpu_z > self._Z_SPIKE_THRESHOLD:
             self._record_event(now, "RESOURCE_SPIKE", "CPU_SPIKE", {"magnitude": cpu, "z_score": cpu_z})
             self._link_causes(now, "CPU_SPIKE")
 
         # 3. Detect & link RAM spike
-        if ram_z is not None and abs(ram_z) > self._Z_SPIKE_THRESHOLD:
+        if ram_z is not None and ram_z > self._Z_SPIKE_THRESHOLD:
             self._record_event(now, "RESOURCE_SPIKE", "RAM_SPIKE", {"magnitude": ram, "z_score": ram_z})
             self._link_causes(now, "RAM_SPIKE")
             

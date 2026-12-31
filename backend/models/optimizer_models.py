@@ -5,33 +5,33 @@ from pydantic import BaseModel, Field, conint, confloat
 
 class ProcessKillRequest(BaseModel):
     pid: int = Field(..., gt=0)
-    dry_run: bool = False
+    dry_run: Optional[bool] = None  # None -> JOC_DRY_RUN default
 
 
 class ProcessPriorityRequest(BaseModel):
     pid: int = Field(..., gt=0)
     priority: conint(ge=-20, le=19)
-    dry_run: bool = False
+    dry_run: Optional[bool] = None  # None -> JOC_DRY_RUN default
 
 
 class ProcessSuspendRequest(BaseModel):
     pid: int = Field(..., gt=0)
-    dry_run: bool = False
+    dry_run: Optional[bool] = None  # None -> JOC_DRY_RUN default
 
 
 class ProcessResumeRequest(BaseModel):
     pid: int = Field(..., gt=0)
-    dry_run: bool = False
+    dry_run: Optional[bool] = None  # None -> JOC_DRY_RUN default
 
 
 class BoostRequest(BaseModel):
     cpu_threshold: confloat(ge=0.0, le=100.0) = 50.0
     max_processes: conint(ge=1, le=50) = 5
-    dry_run: bool = False
+    dry_run: Optional[bool] = None  # None -> JOC_DRY_RUN default
 
 
 class CleanupRequest(BaseModel):
-    dry_run: bool = False
+    dry_run: Optional[bool] = None  # None -> JOC_DRY_RUN default
 
 
 class OptimizationScore(BaseModel):

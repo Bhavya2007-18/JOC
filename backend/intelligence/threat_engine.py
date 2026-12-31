@@ -99,12 +99,13 @@ class ThreatEngine:
         ram_z: Optional[float],
     ) -> float:
         """
-        Factor from z-score magnitude (worst of CPU / RAM).
+        Factor from how far usage is above baseline (worst of CPU / RAM).
 
-        Linearly maps from [0, Z_SATURATION] → [0.0, 1.0].
+        Linearly maps from [0, Z_SATURATION] → [0.0, 1.0]. Usage below
+        baseline (load ending, memory being freed) is not a threat.
         """
-        cpu_mag = abs(cpu_z) if cpu_z is not None else 0.0
-        ram_mag = abs(ram_z) if ram_z is not None else 0.0
+        cpu_mag = max(cpu_z, 0.0) if cpu_z is not None else 0.0
+        ram_mag = max(ram_z, 0.0) if ram_z is not None else 0.0
         worst = max(cpu_mag, ram_mag)
         return min(worst / self._Z_SATURATION, 1.0)
 
@@ -112,10 +113,10 @@ class ThreatEngine:
         """
         Rate-of-change factor — captures sudden jumps in either metric.
 
-        Uses the absolute single-step delta against a saturation cap.
+        Uses the single-step increase against a saturation cap; falls count as 0.
         """
-        cpu_roc = abs(cpu - self._prev_cpu) if self._prev_cpu is not None else 0.0
-        ram_roc = abs(ram - self._prev_ram) if self._prev_ram is not None else 0.0
+        cpu_roc = max(cpu - self._prev_cpu, 0.0) if self._prev_cpu is not None else 0.0
+        ram_roc = max(ram - self._prev_ram, 0.0) if self._prev_ram is not None else 0.0
         worst_roc = max(cpu_roc, ram_roc)
         return min(worst_roc / self._ROC_SATURATION, 1.0)
 
@@ -127,7 +128,7 @@ class ThreatEngine:
         """
         Duration factor — how long has ANY metric been anomalous?
 
-        Onset is marked when |z| > Z_ANOMALY_THRESHOLD; cleared when
+        Onset is marked when z > Z_ANOMALY_THRESHOLD; cleared when
         the metric returns to normal. The longest running anomaly drives
         the factor value.
         """
@@ -135,7 +136,7 @@ class ThreatEngine:
 
         # Update onset timestamps
         for metric, z in (("cpu", cpu_z), ("ram", ram_z)):
-            is_anomalous = z is not None and abs(z) > self._Z_ANOMALY_THRESHOLD
+            is_anomalous = z is not None and z > self._Z_ANOMALY_THRESHOLD
             if is_anomalous and self._anomaly_onset[metric] is None:
                 self._anomaly_onset[metric] = now
             elif not is_anomalous:
@@ -165,11 +166,8 @@ class ThreatEngine:
         The factor uses the product of normalised values, which is high
         only when BOTH dimensions are simultaneously elevated.
         """
-        cpu_z_mag = abs(cpu_z) if cpu_z is not None else 0.0
-        ram_z_mag = abs(ram_z) if ram_z is not None else 0.0
-
-        cpu_elevated = cpu > 60.0 and cpu_z_mag > 1.5
-        ram_elevated = ram > 60.0 and ram_z_mag > 1.5
+        cpu_elevated = cpu > 60.0 and cpu_z is not None and cpu_z > 1.5
+        ram_elevated = ram > 60.0 and ram_z is not None and ram_z > 1.5
 
         if cpu_elevated and ram_elevated:
             # Both elevated: joint product scaled to [0, 1]

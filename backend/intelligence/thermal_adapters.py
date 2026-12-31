@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 from abc import ABC, abstractmethod
-from threading import Lock
+from threading import Lock, local
 from typing import Optional, Tuple
 
 from utils.logger import get_logger
@@ -60,31 +60,41 @@ class SyntheticAdapter(BaseThermalAdapter):
 
 
 class LHMAdapter(BaseThermalAdapter):
+    """Reads LibreHardwareMonitor through WMI, if the user has it running."""
+
+    _RETRY_SECONDS = 60.0
+
     def __init__(self) -> None:
-        self._wmi = None
-        self._available = False
-        self._init_client()
+        self._thread_state = local()
+        self._retry_at = 0.0
 
-    def _init_client(self) -> None:
-        try:
-            import wmi  # type: ignore
+    def _client(self):
+        # COM objects belong to the thread that created them, so keep one per thread.
+        client = getattr(self._thread_state, "client", None)
+        if client is None and time.monotonic() >= self._retry_at:
+            try:
+                import pythoncom  # type: ignore
+                import wmi  # type: ignore
 
-            self._wmi = wmi.WMI(namespace=r"root\LibreHardwareMonitor")
-            self._available = True
-        except Exception:
-            self._wmi = None
-            self._available = False
+                pythoncom.CoInitialize()
+                client = wmi.WMI(namespace=r"root\LibreHardwareMonitor")
+                self._thread_state.client = client
+            except Exception:
+                self._retry_at = time.monotonic() + self._RETRY_SECONDS
+        return client
 
     def is_available(self) -> bool:
-        return self._available
+        return self._client() is not None
 
     def _query_temperature_sensors(self):
-        if not self._available or self._wmi is None:
+        client = self._client()
+        if client is None:
             return []
         try:
-            return self._wmi.Sensor()
+            return client.Sensor()
         except Exception:
-            self._available = False
+            self._thread_state.client = None
+            self._retry_at = time.monotonic() + self._RETRY_SECONDS
             return []
 
     def get_cpu_temp(self) -> Optional[float]:
@@ -199,37 +209,27 @@ class ThermalAdapterManager:
         best_source = "SyntheticAdapter"
         best_confidence = "low"
 
+        # CPU and GPU readings can come from different sensors.
         for adapter in self.adapters:
+            if isinstance(adapter, SyntheticAdapter):
+                continue
             try:
-                if isinstance(adapter, SyntheticAdapter):
-                    adapter.set_cpu_usage(cpu)
-
                 if not adapter.is_available():
                     continue
-
-                cpu_temp = adapter.get_cpu_temp()
-                gpu_temp = adapter.get_gpu_temp()
-
-                if cpu_temp is not None:
-                    best_cpu = float(cpu_temp)
-                    best_gpu = float(gpu_temp) if gpu_temp is not None else None
-                    best_source = adapter.__class__.__name__
-                    best_confidence = "high" if best_source != "SyntheticAdapter" else "low"
-                    break
+                if best_cpu is None:
+                    best_cpu = adapter.get_cpu_temp()
+                    if best_cpu is not None:
+                        best_source = adapter.__class__.__name__
+                        best_confidence = "high"
+                if best_gpu is None:
+                    best_gpu = adapter.get_gpu_temp()
             except Exception:
                 continue
 
         if best_cpu is None:
-            synthetic = self.adapters[-1]
-            if isinstance(synthetic, SyntheticAdapter):
-                synthetic.set_cpu_usage(cpu)
-                fallback_temp = synthetic.get_cpu_temp()
-                best_cpu = float(fallback_temp) if fallback_temp is not None else 40.0
-            else:
-                best_cpu = 40.0
-            best_gpu = None
-            best_source = "SyntheticAdapter"
-            best_confidence = "low"
+            estimator = SyntheticAdapter()
+            estimator.set_cpu_usage(cpu)
+            best_cpu = estimator.get_cpu_temp() or 40.0
 
         result = (round(best_cpu, 2), best_gpu, best_source, best_confidence)
 

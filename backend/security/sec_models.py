@@ -33,6 +33,7 @@ class ProcessInfo:
     classification: str = "unknown"
     is_background: bool = False
     is_idle: bool = False
+    signature: str = "unknown"
 
 
 @dataclass

@@ -11,6 +11,11 @@ Usage:
 
 from typing import Dict, Any, Optional
 
+def _plain(name: Any) -> str:
+    """no_action -> no action"""
+    return str(name or "none").replace("_", " ")
+
+
 class XAIEngine:
     
     def generate(
@@ -42,7 +47,7 @@ class XAIEngine:
         cause = self._generate_cause(causal_data)
         
         # 3. IMPACT Generation
-        impact = self._generate_impact(threat_level)
+        impact = self._generate_impact(threat_level, self._breached_metrics(pred_data))
         
         # 4. PREDICTION Generation
         prediction = self._generate_prediction(pred_data, max(abs(cpu_z), abs(ram_z)))
@@ -66,7 +71,7 @@ class XAIEngine:
         from intelligence.decision_trace import DecisionTraceLog
         recent = DecisionTraceLog.get_instance().get_recent(n=1)
         if not recent:
-            return "No autonomous decisions logged in current window."
+            return "Autopilot has not made any decisions yet."
             
         trace = recent[0]
         rec_eng = trace.get("engine_recommendation")
@@ -75,12 +80,12 @@ class XAIEngine:
         reason = trace.get("override_reason")
         
         if reason == "static_only" or reason == "memory_match":
-            return f"Autonomy proceeded with base recommendation '{final}'."
+            return f"Autopilot decided: {_plain(final)}."
             
         if "confidence" in reason:
-            return f"Static logic suggested '{rec_eng}', but cognitive memory overrode with '{rec_mem}' due to high historical confidence. Final action: '{final}'."
+            return f"The rules suggested: {_plain(rec_eng)}. Past results favoured: {_plain(rec_mem)}. Autopilot decided: {_plain(final)}."
             
-        return f"Autonomy Engine dynamically routed action to '{final}' (Reason: {reason})."
+        return f"Autopilot decided: {_plain(final)} ({_plain(reason)})."
 
     def _generate_summary(
         self, 
@@ -93,17 +98,24 @@ class XAIEngine:
     ) -> str:
         
         if level == "SAFE":
-            return "System Operating within normal baseline parameters."
+            return "Everything is within its normal range."
             
-        primary = "CPU" if abs(cpu_z) >= abs(ram_z) else "RAM"
+        # Describe the metric that rose; mention a drop only when nothing did.
+        if max(cpu_z, ram_z) > 0:
+            primary = "CPU" if cpu_z >= ram_z else "RAM"
+        else:
+            primary = "CPU" if cpu_z <= ram_z else "RAM"
         val = cpu if primary == "CPU" else ram
-        z = abs(cpu_z) if primary == "CPU" else abs(ram_z)
+        z = cpu_z if primary == "CPU" else ram_z
         base = baseline.get(f"{primary.lower()}_baseline", 0.0)
         
         if base is None:
             return f"System showing elevated {primary} usage."
             
-        verb = "surged" if z > 3.0 else "elevated"
+        if z < 0:
+            return f"{primary} usage has dropped to {val:.1f}% — {-z:.1f}σ below the historical {base:.1f}% baseline."
+
+        verb = "surged" if z > 3.0 else "risen"
         return f"{primary} usage has {verb} to {val:.1f}% — {z:.1f}σ above the historical {base:.1f}% baseline."
 
     def _generate_cause(self, causal_data: dict) -> str:
@@ -111,20 +123,34 @@ class XAIEngine:
         chain = causal_data.get("chain", [])
         
         if not root:
-            return "No definitive root process identified. Issue may be diffuse or system-level."
+            return "No single app stands out."
             
-        chain_str = " → ".join(chain)
-        return (f"Root analysis identified '{root}' as the primary stressor. "
-                f"Causal chain: {chain_str}.")
+        spikes = [name for name in ("CPU", "RAM") if f"{name}_SPIKE" in chain]
+        effect = f" in {' and '.join(spikes)} use" if spikes else ""
+        return f"{root} is the most likely cause of the recent jump{effect}."
 
-    def _generate_impact(self, threat_level: str) -> str:
+    @staticmethod
+    def _breached_metrics(pred_data: dict) -> list:
+        """Metrics that are already above their critical threshold."""
+        return [
+            label
+            for key, label in (("predicted_cpu", "CPU"), ("predicted_ram", "RAM"))
+            if pred_data.get(key, {}).get("time_to_critical_s", -1) == 0
+        ]
+
+    def _generate_impact(self, threat_level: str, breached: Optional[list] = None) -> str:
         if threat_level == "CRITICAL":
-            return "Severe system degradation occurring. Immediate instability risk."
+            return "Your PC is overloaded and may stop responding."
         elif threat_level == "THREAT":
-            return "System performance is visibly degraded. Processes may hang or fail to allocate resources."
+            return "Your PC is likely to feel slow, and apps may stop responding."
         elif threat_level == "SUSPICIOUS":
-            return "Minor resource contention. Background tasks may be slightly delayed."
-        return "No adverse impact detected."
+            return "Background work may be slightly slower than usual."
+        if breached:
+            return (
+                f"{' and '.join(breached)} usage is above the critical threshold. "
+                "This is usual for this PC, but little headroom is left."
+            )
+        return "No effect on your PC."
 
     def _generate_prediction(self, pred_data: dict, highest_z: float) -> str:
         risk = pred_data.get("risk", "LOW")
@@ -133,6 +159,10 @@ class XAIEngine:
         c_trend = pred_data.get("predicted_cpu", {}).get("trend", "stable")
         r_trend = pred_data.get("predicted_ram", {}).get("trend", "stable")
         
+        breached = self._breached_metrics(pred_data)
+        if breached:
+            return f"{' and '.join(breached)} usage is above the critical level right now."
+
         primary_pred = pred_data.get("predicted_cpu", {}) if "rising" in c_trend else pred_data.get("predicted_ram", {})
         if not primary_pred and "predicted_cpu" in pred_data:
             primary_pred = pred_data["predicted_cpu"] # fallback
@@ -141,13 +171,11 @@ class XAIEngine:
         trend = primary_pred.get("trend", "stable").replace("_", " ")
         
         if risk == "LOW":
-            return "Trajectory is stable. Unlikely to breach thresholds."
+            return "Usage is steady and should stay within safe limits."
             
-        res = f"Trajectory is {trend}."
-        if eta == 0:
-            res += " Critical threshold is currently being breached."
-        elif eta > 0:
-            res += f" Projected to reach critical threshold in approx. {eta} seconds."
+        res = f"Usage is {trend}."
+        if eta > 0:
+            res += f" At this rate it reaches the critical level in about {round(eta)} seconds."
             
         return res
 
@@ -155,18 +183,17 @@ class XAIEngine:
         root = causal_data.get("root_cause")
         
         if threat_level == "SAFE":
-            return "Continue monitoring."
+            return "Nothing to do."
             
         action = []
         if threat_level in ["THREAT", "CRITICAL"]:
             if root:
-                action.append(f"Immediate action required: Terminate process '{root}'.")
+                action.append(f"Close {root} if you are not using it.")
             else:
-                action.append("Immediate action required: Clean up background processes.")
-            action.append("Engage Battle Station protocols to restrict unapproved workloads.")
+                action.append("Close apps you are not using.")
         else: # SUSPICIOUS
-            action.append("Audit recent activity for irregular patterns.")
+            action.append("Keep an eye on it.")
             if root:
-                action.append(f"Consider throttling '{root}' if behavior persists.")
+                action.append(f"If it continues, lower the priority of {root}.")
                 
         return " ".join(action)

@@ -2,13 +2,7 @@
 
 import os
 
-
-EMPTY_CLEANUP_RESULT = {
-    "deleted": [],
-    "failed": [],
-    "total_deleted": 0,
-    "total_failed": 0,
-}
+from utils.recycle_bin import send_to_recycle_bin
 
 
 def extract_cleanup_paths(cleanup_type: str, junk: dict, duplicates: dict, cold: dict) -> list[str]:
@@ -32,8 +26,8 @@ def extract_cleanup_paths(cleanup_type: str, junk: dict, duplicates: dict, cold:
             group_files = [str(path) for path in group.get("files", []) if str(path)]
             if len(group_files) <= 1:
                 continue
-            # Keep one file per duplicate group and delete the rest.
-            paths.extend(group_files[1:])
+            # Every copy is a candidate; resolve_selection() keeps at least one.
+            paths.extend(group_files)
 
     deduped_paths = []
     seen = set()
@@ -46,21 +40,40 @@ def extract_cleanup_paths(cleanup_type: str, junk: dict, duplicates: dict, cold:
     return deduped_paths
 
 
+def resolve_selection(cleanup_type: str, selected: list[str], candidates: list[str], duplicates: dict) -> list[str]:
+    """Validate the files a user picked against the last scan.
+
+    Raises ValueError if a path was not offered by the scan, or if the selection
+    would remove the last remaining copy of a duplicated file.
+    """
+    offered = set(candidates)
+    chosen = list(dict.fromkeys(selected))
+    if any(path not in offered for path in chosen):
+        raise ValueError("Selection contains files that were not found by the last scan. Scan again.")
+
+    if cleanup_type == "duplicates":
+        chosen_set = set(chosen)
+        for group in duplicates.get("duplicates", []):
+            group_files = [str(path) for path in group.get("files", [])]
+            if not chosen_set.intersection(group_files):
+                continue
+            if not any(path not in chosen_set and os.path.isfile(path) for path in group_files):
+                raise ValueError("At least one copy of each duplicated file must be kept.")
+
+    return chosen
+
+
 def delete_paths(file_paths: list[str]) -> dict:
-    """Delete provided file paths safely without recursive behavior."""
+    """Move the given files to the Recycle Bin. Never recurses into folders."""
     deleted = []
     failed = []
 
     for file_path in file_paths:
-        if not os.path.isfile(file_path):
-            failed.append(file_path)
-            continue
-
         try:
-            os.remove(file_path)
-            deleted.append(file_path)
-        except Exception:
-            failed.append(file_path)
+            recycled = send_to_recycle_bin(file_path)
+        except OSError:
+            recycled = False
+        (deleted if recycled else failed).append(file_path)
 
     return {
         "deleted": deleted,

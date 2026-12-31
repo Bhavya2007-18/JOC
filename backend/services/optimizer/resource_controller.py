@@ -7,8 +7,9 @@ from intelligence.models import ActionType
 from intelligence.action_store import ActionStore
 from services.system_monitor import get_cpu_stats, get_memory_stats
 from utils.logger import get_logger
+from utils.process_sampler import sample_processes
 
-from .process_manager import change_process_priority_safe, _map_priority_for_platform, _prepare_process, _is_protected_process
+from .process_manager import change_process_priority_safe, _map_priority_for_platform, _prepare_process, is_protected
 
 
 logger = get_logger("optimizer.resource")
@@ -31,28 +32,24 @@ def _calculate_optimization_score() -> float:
 def analyze_system_load(cpu_threshold: float, max_processes: int) -> List[Dict[str, Any]]:
     processes: List[Dict[str, Any]] = []
 
-    for proc in psutil.process_iter(attrs=["pid", "name", "cpu_percent", "nice"]):
-        try:
-            info = proc.info
-            cpu_percent = info.get("cpu_percent")
-            if cpu_percent is None:
-                cpu_percent = proc.cpu_percent(interval=None)
-
-            if float(cpu_percent) < cpu_threshold:
-                continue
-
-            protected = _is_protected_process(proc)
-            processes.append(
-                {
-                    "pid": int(info["pid"]),
-                    "name": info.get("name") or "unknown",
-                    "cpu_percent": float(cpu_percent),
-                    "current_priority": info.get("nice"),
-                    "protected": protected,
-                }
-            )
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+    for sample in sample_processes():
+        if sample.pid == 0 or sample.cpu_percent < cpu_threshold:
             continue
+        try:
+            priority = psutil.Process(sample.pid).nice()
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.Error:
+            priority = None
+        processes.append(
+            {
+                "pid": sample.pid,
+                "name": sample.name,
+                "cpu_percent": sample.cpu_percent,
+                "current_priority": priority,
+                "protected": is_protected(sample.pid, sample.name),
+            }
+        )
 
     processes.sort(key=lambda item: item["cpu_percent"], reverse=True)
     return processes[:max_processes]

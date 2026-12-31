@@ -53,9 +53,9 @@ class TestThreatEngine(unittest.TestCase):
             pid=103,
             name="memoryhog.exe",
             cpu_percent=0.2,
-            ram_mb=2048.0,
+            ram_mb=600.0,
             exe_path="C:/memoryhog.exe",
-            classification="known_safe",
+            classification="unknown",
             is_background=True,
             is_idle=True,
         )
@@ -66,6 +66,21 @@ class TestThreatEngine(unittest.TestCase):
         self.assertEqual(threats[0].category, "idle_resource_hog")
         self.assertEqual(threats[0].id, "103_idle_resource_hog")
         self.assertEqual(threats[0].severity, ThreatSeverity.MEDIUM)
+
+    def test_impostor_is_reported_despite_ignored_name(self) -> None:
+        proc = ProcessInfo(
+            pid=104,
+            name="svchost.exe",
+            cpu_percent=0.0,
+            ram_mb=5.0,
+            exe_path="C:/Temp/svchost.exe",
+            classification="masquerading",
+        )
+
+        threats = detect_threats([proc])
+
+        self.assertEqual([threat.category for threat in threats], ["masquerading_process"])
+        self.assertEqual(threats[0].severity, ThreatSeverity.HIGH)
 
     def test_avoids_duplicate_same_pid_and_category(self) -> None:
         proc_a = ProcessInfo(

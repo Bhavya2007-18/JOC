@@ -162,42 +162,41 @@ def _point_in_hex(nx: float, ny: float, radius: float) -> bool:
     return (radius * h - radius * ax * 0.5 - h * ay) >= 0.0
 
 
-def _render_joc_icon_png(size: int) -> bytes:
-    rows: list[bytes] = []
-    half = (size - 1) / 2.0
-    corner_r = size * 0.22
+def _icon_sample(nx: float, ny: float) -> tuple[int, int, int, int]:
+    """Colour at one point of the icon, which spans -1..1. Same mark as frontend_new/public/favicon.svg."""
+    corner = 0.44
+    dx, dy = max(abs(nx) - (1 - corner), 0.0), max(abs(ny) - (1 - corner), 0.0)
+    if dx * dx + dy * dy > corner * corner:
+        return 0, 0, 0, 0
+    ring = _point_in_hex(nx, ny, 0.78) and not _point_in_hex(nx, ny, 0.62)
+    if ring or _point_in_hex(nx, ny, 0.36):
+        return 88, 224, 192, 255
+    return 7, 25, 29, 255
 
+
+def _render_joc_icon_png(size: int) -> bytes:
+    steps = 3 if size > 64 else 5  # smooth edges, most of all in the small taskbar sizes
+    offsets = [(i + 0.5) / steps for i in range(steps)]
+    rows: list[bytes] = []
     for y in range(size):
         row = bytearray()
-        ny = (y - half) / half
         for x in range(size):
-            nx = (x - half) / half
-            dx = max(abs(x - half) - (half - corner_r), 0.0)
-            dy = max(abs(y - half) - (half - corner_r), 0.0)
-            if (dx * dx + dy * dy) > (corner_r * corner_r):
+            samples = [
+                _icon_sample((x + ox) / size * 2 - 1, (y + oy) / size * 2 - 1) for oy in offsets for ox in offsets
+            ]
+            covered = [sample for sample in samples if sample[3]]
+            if not covered:
                 row.extend((0, 0, 0, 0))
                 continue
-
-            in_outer = _point_in_hex(nx, ny, 0.78)
-            in_mid = _point_in_hex(nx, ny, 0.64)
-            in_core = _point_in_hex(nx, ny, 0.38)
-
-            if (in_outer and not in_mid) or in_core:
-                row.extend((0, 229, 255, 255))
-            else:
-                glow = max(0.0, 1.0 - math.hypot(nx, ny))
-                r = int(8 + glow * 8)
-                g = int(11 + glow * 26)
-                b = int(18 + glow * 38)
-                row.extend((r, g, b, 255))
+            row.extend(round(sum(sample[i] for sample in covered) / len(covered)) for i in range(3))
+            row.append(round(255 * len(covered) / len(samples)))
         rows.append(bytes(row))
-
     return _encode_png(size, size, rows)
 
 
 def generate_ico(target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    sizes = [64, 256]
+    sizes = [16, 24, 32, 48, 64, 256]
     png_blobs = [_render_joc_icon_png(sz) for sz in sizes]
 
     header = struct.pack("<HHH", 0, 1, len(sizes))
@@ -214,10 +213,18 @@ def generate_ico(target: Path) -> None:
     _log(f"[1/4] Generated desktop icon -> {target}")
 
 
+def _is_ui_built(folder: Path) -> bool:
+    if str(BACKEND_DIR) not in sys.path:
+        sys.path.append(str(BACKEND_DIR))
+    from utils.frontend import is_ui_built
+
+    return is_ui_built(folder)
+
+
 def build_frontend(env: dict[str, str]) -> None:
     npm_cmd = _find_npm(env)
     if not npm_cmd:
-        if (BACKEND_FRONTEND_DIST / "index.html").exists():
+        if _is_ui_built(BACKEND_FRONTEND_DIST):
             _log(
                 f"[WARN] Node.js / npm not found on system; reusing existing bundle at {BACKEND_FRONTEND_DIST}"
             )
@@ -243,8 +250,8 @@ def build_frontend(env: dict[str, str]) -> None:
     ui_env["JOC_DESKTOP_BUILD"] = "1"
     _run_checked([npm_cmd, "run", "build"], cwd=FRONTEND_DIR, env=ui_env, step_label="npm run build")
 
-    if not (FRONTEND_BUILD_OUT / "index.html").exists():
-        raise RuntimeError(f"Frontend build did not produce {FRONTEND_BUILD_OUT / 'index.html'}")
+    if not _is_ui_built(FRONTEND_BUILD_OUT):
+        raise RuntimeError(f"Frontend build did not produce a complete UI in {FRONTEND_BUILD_OUT}")
 
     if BACKEND_FRONTEND_DIST.exists():
         shutil.rmtree(BACKEND_FRONTEND_DIST)
@@ -259,7 +266,7 @@ def ensure_packaging_deps(auto_install: bool, env: dict[str, str]) -> None:
         ("uvicorn", "uvicorn"),
         ("psutil", "psutil"),
         ("pydantic", "pydantic"),
-        ("numpy", "numpy"),
+        ("websockets", "websockets"),
         ("PyInstaller", "pyinstaller"),
     ):
         try:
@@ -358,6 +365,8 @@ def main() -> int:
     parser.add_argument("--skip-ui", action="store_true", help="Skip `npm run build` and reuse existing backend/frontend_dist")
     parser.add_argument("--install-deps", action="store_true", help="Auto-install missing Python packages via pip")
     args = parser.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")  # npm prints characters a redirected console cannot
 
     try:
         _log(f"Python executable: {sys.executable}")
@@ -366,8 +375,10 @@ def main() -> int:
         generate_ico(ICON_PATH)
 
         if args.skip_ui:
-            if not (BACKEND_FRONTEND_DIST / "index.html").exists():
-                raise RuntimeError("--skip-ui specified, but backend/frontend_dist/index.html does not exist.")
+            if not _is_ui_built(BACKEND_FRONTEND_DIST):
+                raise RuntimeError(
+                    "--skip-ui specified, but backend/frontend_dist has no complete UI. Run again without --skip-ui."
+                )
             _log(f"[2-3/4] Reusing existing frontend bundle at {BACKEND_FRONTEND_DIST}")
         else:
             build_frontend(env)

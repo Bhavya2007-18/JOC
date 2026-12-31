@@ -2,24 +2,14 @@
 
 import json
 import os
-import sys
-from pathlib import Path
-
-os.environ["JOC_DRY_RUN"] = "true"
-
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
 
 from fastapi.encoders import jsonable_encoder
-from fastapi.testclient import TestClient
 
 import main as app_main
 from intelligence.tweaks.registry import get_all_tweaks
-from storage.db import init_db
+from tests.helpers import make_client
 
-init_db()
-client = TestClient(app_main.app)
+client = make_client()
 
 EXPECTED_TWEAKS = {
     "gaming_boost",
@@ -130,7 +120,7 @@ def test_desktop_launcher_helpers():
     assert isinstance(port, int) and port > 0
 
     api = desktop_app.DesktopWindowAPI()
-    api.minimize()
-    api.toggle_maximize()
-    api.close()
+    api.set_theme("dark")
+    assert api.save_report({}) is False
+    assert desktop_app._colorref("#102030") == 0x302010
 

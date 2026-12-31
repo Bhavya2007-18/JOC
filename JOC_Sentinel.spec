@@ -34,7 +34,7 @@ def _discover_backend_modules(root: Path) -> list[str]:
         if any(part in skip_dirs for part in rel.parts):
             continue
         stem = py_file.stem
-        if stem.startswith("test_") or stem.startswith("temp_test_"):
+        if stem.startswith(("test_", "temp_test_")) or stem == "conftest":
             continue
         parts = list(rel.with_suffix("").parts)
         if parts[-1] == "__init__":
@@ -75,6 +75,9 @@ hiddenimports = _discover_backend_modules(BACKEND_DIR) + [
     "webview",
     "webview.platforms.edgechromium",
     "webview.platforms.winforms",
+    "pynvml",
+    "wmi",
+    "pythoncom",
     "clr",
     "clr_loader",
 ]

@@ -12,45 +12,39 @@ class LearningEngine:
     BASE_WEIGHT = 1.0
     EMA_ALPHA = 0.3
 
+    # Matches DecisionEngine.ACTION_CATALOG
+    _INITIAL_ACTIONS = (
+        "throttle_process", "kill_process", "clear_cache",
+        "rate_limit", "reduce_io", "suspend_process",
+        "no_action", "preemptive_throttle",
+    )
 
     def __init__(self):
-        # We track performance of default actions, assuming catalog from DecisionEngine
         # action_name -> performance_stats
         self._performance: Dict[str, Dict[str, Any]] = {}
-        
-        _initial_actions = [
-            "throttle_process", "kill_process", "clear_cache", 
-            "rate_limit", "reduce_io", "suspend_process", 
-            "no_action", "preemptive_throttle"
-        ]
-        
-        for act in _initial_actions:
-            self._performance[act] = {
-                "total_executions": 0,
-                "successes": 0,
-                "partial": 0,
-                "failures": 0,
-                "over_corrections": 0,
-                "avg_impact_reduction": 0.0,
-                "current_weight": self.BASE_WEIGHT,
-                "last_updated": 0.0,
-                "experiences": []
-            }
+        self.reset()
+
+    def reset(self) -> None:
+        """Forget everything learned. Call save() to make it permanent."""
+        self._performance = {action: self._new_stats() for action in self._INITIAL_ACTIONS}
+
+    def _new_stats(self) -> Dict[str, Any]:
+        return {
+            "total_executions": 0,
+            "successes": 0,
+            "partial": 0,
+            "failures": 0,
+            "over_corrections": 0,
+            "avg_impact_reduction": 0.0,
+            "current_weight": self.BASE_WEIGHT,
+            "last_updated": 0.0,
+            "experiences": [],
+        }
 
     def record_outcome(self, action: str, feedback: Dict[str, Any], context: Dict[str, float] = None) -> None:
         """Updates performance stats and adjusts action weights based on feedback."""
         if action not in self._performance:
-            self._performance[action] = {
-                "total_executions": 0,
-                "successes": 0,
-                "partial": 0,
-                "failures": 0,
-                "over_corrections": 0,
-                "avg_impact_reduction": 0.0,
-                "current_weight": self.BASE_WEIGHT,
-                "last_updated": 0.0,
-                "experiences": []
-            }
+            self._performance[action] = self._new_stats()
 
         stats = self._performance[action]
         stats["total_executions"] += 1
@@ -119,13 +113,13 @@ class LearningEngine:
             weighted_impact_sum = 0.0
             
             # Simple euclidean distance over CPU and RAM
-            req_cpu = context.get("cpu_percent", 0.0)
-            req_ram = context.get("memory_percent", 0.0)
+            req_cpu = context.get("cpu", 0.0)
+            req_ram = context.get("ram", 0.0)
             
             for exp in stats["experiences"][-20:]:  # Look at recent 20 context matches
                 exp_ctx = exp["context"]
-                e_cpu = exp_ctx.get("cpu_percent", req_cpu)
-                e_ram = exp_ctx.get("memory_percent", req_ram)
+                e_cpu = exp_ctx.get("cpu", req_cpu)
+                e_ram = exp_ctx.get("ram", req_ram)
                 
                 dist_sq = (req_cpu - e_cpu)**2 + (req_ram - e_ram)**2
                 # Convert distance to influence (closer = higher influence)

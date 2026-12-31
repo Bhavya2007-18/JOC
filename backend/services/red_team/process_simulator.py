@@ -45,6 +45,10 @@ class ProcessSimulation(BaseSimulation):
         else:
             python_code = "import time; time.sleep(%s)" % lifespan
 
+        if getattr(sys, "frozen", False):
+            # sys.executable is JOC itself here: this would open a second JOC window.
+            raise RuntimeError("The process simulation is not available in the desktop app")
+
         self._process = subprocess.Popen(
             [sys.executable, "-c", python_code, "--sim-name", simulated_name],
             stdout=subprocess.DEVNULL,

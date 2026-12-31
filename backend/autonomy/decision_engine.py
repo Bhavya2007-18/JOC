@@ -99,12 +99,13 @@ class DecisionEngine:
         # Apply oscillation penalty
         self._apply_oscillation_penalty(scores)
 
-        # Normalize confidence using softmax
-        confidence_scores = self._softmax(scores)
+        # Actions that do not apply to this situation must not dilute the result.
+        candidates = {action: score for action, score in scores.items() if score > 0.0}
+        confidence_scores = {**dict.fromkeys(scores, 0.0), **self._softmax(candidates)}
 
         # Select best
-        best_action = max(confidence_scores, key=confidence_scores.get)
-        confidence = confidence_scores[best_action]
+        best_action = max(candidates, key=candidates.get)
+        confidence = self._confidence(best_action, candidates)
 
         if best_action != "no_action":
             self._oscillation_window.append(best_action)
@@ -163,8 +164,8 @@ class DecisionEngine:
             scores["throttle_process"] = 1.0
             scores["clear_cache"] = 0.5
         elif category == "cpu":
+            scores["throttle_process"] = 1.0
             if threat_score > 75: scores["kill_process"] = 1.0
-            else: scores["throttle_process"] = 1.0
         elif category == "memory":
             scores["clear_cache"] = 1.0
             if threat_score > 70: scores["kill_process"] = 0.7
@@ -190,6 +191,20 @@ class DecisionEngine:
             aggressive = hist[-1] if self.ACTION_CATALOG[hist[-1]]["base_cost"] > self.ACTION_CATALOG[hist[-2]]["base_cost"] else hist[-2]
             if aggressive in scores:
                 scores[aggressive] *= 0.4  # Penalize the more aggressive action to break loop
+
+    def _confidence(self, best_action: str, candidates: Dict[str, float]) -> float:
+        """How clearly acting beats not acting (or the reverse), from 0 to 1.
+
+        Two good fixes for one problem should not make JOC unsure whether to act.
+        """
+        if best_action == "no_action":
+            rivals = [score for action, score in candidates.items() if action != "no_action"]
+            rival = max(rivals, default=None)
+        else:
+            rival = candidates.get("no_action")
+        if rival is None:
+            return 1.0
+        return 1.0 / (1.0 + math.exp(rival - candidates[best_action]))
 
     def _softmax(self, scores: Dict[str, float]) -> Dict[str, float]:
         exp_scores = {k: math.exp(v) for k, v in scores.items()}

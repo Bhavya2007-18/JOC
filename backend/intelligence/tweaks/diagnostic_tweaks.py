@@ -3,7 +3,6 @@ from __future__ import annotations
 import ctypes
 import json
 import os
-import re
 import subprocess
 from typing import Dict, List, Optional
 
@@ -15,8 +14,15 @@ from ..models import RiskLevel
 from .base import SystemTweak
 from .context import ExecutionContext
 from .registry import register_tweak
+from .restore import (
+    BALANCED_GUID,
+    get_active_power_guid,
+    get_foreground_pid,
+    lower_priority,
+    raw_effects,
+    restore_priorities,
+)
 
-_BALANCED_GUID = "381b4222-f694-41f0-9685-ff5bb260df2e"
 _HIGH_PERF_GUID = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 
 _PROTECTED_STARTUP_TOKENS = {
@@ -91,38 +97,6 @@ def _is_admin() -> bool:
         return False
 
 
-def _get_active_power_guid() -> str:
-    try:
-        res = subprocess.run(
-            ["powercfg", "/getactivescheme"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if res.returncode == 0 and res.stdout:
-            match = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", res.stdout)
-            if match:
-                return match.group(1)
-    except Exception:
-        pass
-    return _BALANCED_GUID
-
-
-def _extract_raw_effects(context: Optional[ExecutionContext]) -> Dict[str, object]:
-    snapshot = getattr(context, "snapshot", None) or {}
-    if not isinstance(snapshot, dict):
-        return {}
-    original = snapshot.get("original_result", {})
-    if not isinstance(original, dict):
-        return {}
-    effects = original.get("effects", {})
-    if isinstance(effects, dict):
-        raw = effects.get("raw")
-        if isinstance(raw, dict):
-            return raw
-        return effects
-    return {}
-
 
 class HighPerformanceModeTweak(SystemTweak):
     """Switches Windows power plan to High Performance with revert to prior scheme."""
@@ -130,7 +104,7 @@ class HighPerformanceModeTweak(SystemTweak):
     def apply(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request()
         is_dry = context.simulated
-        previous_guid = _get_active_power_guid()
+        previous_guid = get_active_power_guid()
 
         if is_dry:
             return {
@@ -180,8 +154,8 @@ class HighPerformanceModeTweak(SystemTweak):
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request(mode="revert")
-        raw = _extract_raw_effects(context)
-        restore_guid = str(raw.get("previous_guid") or _BALANCED_GUID)
+        raw = raw_effects(context)
+        restore_guid = str(raw.get("previous_guid") or BALANCED_GUID)
         if not context.simulated:
             try:
                 subprocess.run(["powercfg", "/setactive", restore_guid], capture_output=True, timeout=5)
@@ -228,7 +202,7 @@ class ReduceVisualEffectsTweak(SystemTweak):
     def apply(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request()
         is_dry = context.simulated
-        prev_val = 0
+        prev_val: Optional[int] = None  # None: the value does not exist yet
 
         if os.name == "nt":
             try:
@@ -236,8 +210,8 @@ class ReduceVisualEffectsTweak(SystemTweak):
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self._REG_PATH, 0, winreg.KEY_READ) as key:
                     val, _ = winreg.QueryValueEx(key, self._REG_VALUE)
                     prev_val = int(val)
-            except Exception:
-                prev_val = 0
+            except OSError:
+                prev_val = None
 
         if is_dry:
             return {
@@ -248,7 +222,7 @@ class ReduceVisualEffectsTweak(SystemTweak):
                     "previous_visual_fx": prev_val,
                     "target_visual_fx": 2,
                     "details": [
-                        f"Current VisualFXSetting: {prev_val}",
+                        f"Current VisualFXSetting: {'not set' if prev_val is None else prev_val}",
                         "Target VisualFXSetting: 2 (Adjust for best performance)",
                     ],
                 },
@@ -276,7 +250,7 @@ class ReduceVisualEffectsTweak(SystemTweak):
                     "previous_visual_fx": prev_val,
                     "target_visual_fx": 2,
                     "details": [
-                        f"Updated HKCU VisualFXSetting from {prev_val} to 2",
+                        f"Updated HKCU VisualFXSetting from {'not set' if prev_val is None else prev_val} to 2",
                         "Prior setting recorded for revert",
                     ],
                 },
@@ -286,22 +260,29 @@ class ReduceVisualEffectsTweak(SystemTweak):
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request(mode="revert")
-        raw = _extract_raw_effects(context)
-        restore_val = int(raw.get("previous_visual_fx", 0) or 0)
+        raw = raw_effects(context)
+        previous = raw.get("previous_visual_fx")
+        label = "not set" if previous is None else str(previous)
         if os.name == "nt" and not context.simulated:
             try:
                 import winreg
                 with winreg.CreateKeyEx(
                     winreg.HKEY_CURRENT_USER, self._REG_PATH, 0, winreg.KEY_SET_VALUE
                 ) as key:
-                    winreg.SetValueEx(key, self._REG_VALUE, 0, winreg.REG_DWORD, restore_val)
+                    if previous is not None:
+                        winreg.SetValueEx(key, self._REG_VALUE, 0, winreg.REG_DWORD, int(previous))
+                    else:
+                        try:
+                            winreg.DeleteValue(key, self._REG_VALUE)
+                        except FileNotFoundError:
+                            pass
             except Exception as exc:
                 return {"status": "failed", "message": str(exc), "effects": {}}
         return {
             "status": "success",
             "summary": "Restored previous Windows visual effects preference.",
-            "message": f"Restored VisualFXSetting={restore_val}",
-            "effects": {"details": [f"Restored HKCU VisualFXSetting to {restore_val}"]},
+            "message": f"Restored VisualFXSetting: {label}",
+            "effects": {"details": [f"Restored HKCU VisualFXSetting: {label}"]},
         }
 
 
@@ -317,6 +298,7 @@ class DisableStartupAppsTweak(SystemTweak):
         context = context or ExecutionContext.from_request()
         is_dry = context.simulated
         candidates: Dict[str, str] = {}
+        value_types: Dict[str, int] = {}
 
         if os.name == "nt":
             try:
@@ -333,6 +315,7 @@ class DisableStartupAppsTweak(SystemTweak):
                             if any(tok in lowered for tok in _PROTECTED_STARTUP_TOKENS):
                                 continue
                             candidates[name] = str(value)
+                            value_types[name] = reg_type
                         except OSError:
                             break
             except Exception:
@@ -362,7 +345,7 @@ class DisableStartupAppsTweak(SystemTweak):
         try:
             import winreg
             backup_path = self._backup_file()
-            existing_backup: Dict[str, str] = {}
+            existing_backup: Dict[str, object] = {}
             if backup_path.exists():
                 try:
                     existing_backup = json.loads(backup_path.read_text(encoding="utf-8"))
@@ -372,19 +355,21 @@ class DisableStartupAppsTweak(SystemTweak):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self._RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
                 for name, cmd in candidates.items():
                     try:
+                        # Back up first, so an entry is never removed without a saved copy.
+                        existing_backup[name] = {"value": cmd, "type": value_types[name]}
+                        backup_path.write_text(json.dumps(existing_backup, indent=2), encoding="utf-8")
                         winreg.DeleteValue(key, name)
                         disabled[name] = cmd
-                        existing_backup[name] = cmd
                     except OSError:
                         continue
 
-            backup_path.write_text(json.dumps(existing_backup, indent=2), encoding="utf-8")
             return {
                 "status": "success",
                 "summary": f"Disabled {len(disabled)} user startup application(s) with backup.",
                 "dry_run": False,
                 "effects": {
                     "disabled_entries": disabled,
+                    "value_types": {name: value_types[name] for name in disabled},
                     "details": [f"Backed up and disabled: {k}" for k in disabled]
                     or ["No modifiable HKCU startup entries needed changes"],
                 },
@@ -394,9 +379,10 @@ class DisableStartupAppsTweak(SystemTweak):
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request(mode="revert")
-        raw = _extract_raw_effects(context)
+        raw = raw_effects(context)
         entries = raw.get("disabled_entries")
-        if not isinstance(entries, dict) or not entries:
+        value_types = raw.get("value_types") or {}
+        if not isinstance(entries, dict):
             backup_path = self._backup_file()
             if backup_path.exists():
                 try:
@@ -414,7 +400,10 @@ class DisableStartupAppsTweak(SystemTweak):
                     winreg.HKEY_CURRENT_USER, self._RUN_KEY, 0, winreg.KEY_SET_VALUE
                 ) as key:
                     for name, cmd in entries.items():
-                        winreg.SetValueEx(key, str(name), 0, winreg.REG_SZ, str(cmd))
+                        # Records from older versions hold just the command.
+                        saved = cmd if isinstance(cmd, dict) else {"value": cmd, "type": value_types.get(name)}
+                        reg_type = int(saved.get("type") or winreg.REG_SZ)
+                        winreg.SetValueEx(key, str(name), 0, reg_type, str(saved["value"]))
                         restored += 1
             except Exception as exc:
                 return {"status": "failed", "message": str(exc), "effects": {}}
@@ -434,21 +423,20 @@ class OptimizeServicesTweak(SystemTweak):
         context = context or ExecutionContext.from_request()
         is_dry = context.simulated
         lowered: List[dict] = []
-        priority_snapshot: Dict[str, int] = {}
+        priority_snapshot: Dict[str, dict] = {}
+        skipped_pids = {os.getpid(), get_foreground_pid()}
 
         for proc in psutil.process_iter(["pid", "name", "memory_info"]):
             try:
                 name = (proc.info.get("name") or "").lower()
-                if not name or name in _CRITICAL_PROCS or proc.pid == os.getpid():
+                if not name or name in _CRITICAL_PROCS or proc.pid in skipped_pids:
                     continue
                 mem_info = proc.info.get("memory_info")
                 rss_mb = round((getattr(mem_info, "rss", 0) or 0) / (1024 * 1024), 1)
                 if rss_mb < 80.0:
                     continue
-                if not is_dry:
-                    old_nice = int(proc.nice())
-                    proc.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
-                    priority_snapshot[str(proc.pid)] = old_nice
+                if not is_dry and not lower_priority(proc, psutil.BELOW_NORMAL_PRIORITY_CLASS, priority_snapshot):
+                    continue
                 lowered.append({"pid": proc.pid, "name": proc.info.get("name") or name, "memory_mb": rss_mb})
                 if len(lowered) >= 15:
                     break
@@ -471,20 +459,15 @@ class OptimizeServicesTweak(SystemTweak):
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request(mode="revert")
-        raw = _extract_raw_effects(context)
-        snap = raw.get("priority_snapshot", {})
-        restored = 0
-        if not context.simulated and isinstance(snap, dict):
-            for pid_str, prio in snap.items():
-                try:
-                    psutil.Process(int(pid_str)).nice(int(prio))
-                    restored += 1
-                except Exception:
-                    continue
+        raw = raw_effects(context)
+        restored, failed = 0, []
+        if not context.simulated:
+            restored, failed = restore_priorities(raw.get("priority_snapshot"))
         return {
             "status": "success",
             "summary": f"Restored scheduling priority for {restored} background worker(s).",
             "message": f"Restored {restored} process priorities",
+            "failed": failed,
             "effects": {"priorities_restored": restored, "details": [f"Restored {restored} priorities"]},
         }
 
@@ -570,7 +553,7 @@ class DisableServiceTweak(SystemTweak):
 
     def revert(self, context: Optional[ExecutionContext] = None) -> Dict[str, object]:
         context = context or ExecutionContext.from_request(mode="revert")
-        raw = _extract_raw_effects(context)
+        raw = raw_effects(context)
         services = raw.get("stopped_services", [])
         restarted: List[str] = []
         if not context.simulated and _is_admin() and isinstance(services, list):

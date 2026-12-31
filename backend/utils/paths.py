@@ -7,8 +7,11 @@ def get_persistent_dir(subfolder=""):
     Returns a Path object pointing to a persistent directory for JOC_Sentinel.
     If running as a PyInstaller EXE, it uses %APPDATA%/JOC_Sentinel.
     Otherwise, it uses the local backend directory to stay self-contained in dev.
+    JOC_DATA_DIR overrides both (the test suite uses it to stay off real data).
     """
-    if getattr(sys, 'frozen', False):
+    if os.environ.get("JOC_DATA_DIR"):
+        base = Path(os.environ["JOC_DATA_DIR"])
+    elif getattr(sys, 'frozen', False):
         base = Path(os.environ.get("APPDATA", os.path.expanduser("~"))) / "JOC_Sentinel"
     else:
         # Resolve to backend/

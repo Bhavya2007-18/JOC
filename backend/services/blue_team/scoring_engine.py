@@ -22,11 +22,13 @@ class ScoringEngine:
             detection_score += self.config.scoring_detection_weight // 2
 
         decision_relevance = int(analysis.get("decision_relevance", 0))
-        decision_score = min(self.config.scoring_decision_weight, decision_relevance * 10)
+        decision_score = min(self.config.scoring_decision_weight, decision_relevance * 20)
 
         time_score = 0
         target = max(0.1, self.config.response_time_target_seconds)
-        if response_time <= target:
+        if not analysis.get("detection_presence"):
+            time_score = 0  # there is no speed in noticing nothing
+        elif response_time <= target:
             time_score = self.config.scoring_time_weight
         elif response_time <= target * 1.5:
             time_score = int(self.config.scoring_time_weight * 0.6)

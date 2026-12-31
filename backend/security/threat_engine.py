@@ -14,6 +14,29 @@ def detect_threats(
 
     for proc in processes:
         name = (proc.name or "unknown").lower()
+
+        # Checked before the ignore list: impostors pick exactly those names.
+        if proc.classification == "masquerading":
+            category = "masquerading_process"
+            key = (name, category)
+            if key not in seen:
+                threats.append(
+                    ThreatItem(
+                        id=f"{proc.pid}_{category}",
+                        category=category,
+                        severity=ThreatSeverity.HIGH,
+                        title="Process Impersonating a Trusted Program",
+                        description=(
+                            f"{proc.name} (PID {proc.pid}) uses a trusted name but its file could not be "
+                            f"confirmed as the real program: {proc.exe_path}"
+                        ),
+                        pid=proc.pid,
+                        process_name=proc.name,
+                    )
+                )
+                seen.add(key)
+            continue
+
         if name in IGNORE_SYSTEM_PROCESSES:
             continue
 

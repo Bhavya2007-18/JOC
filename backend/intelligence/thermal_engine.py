@@ -166,7 +166,8 @@ class ThermalEngine:
             velocity = self._classify_velocity(delta_temp)
             state = self._classify_state_with_hysteresis(smoothed)
             score = self._compute_score(smoothed, cpu, delta_temp)
-            is_critical = state == "CRITICAL"
+            # An estimate from CPU load is not evidence of overheating.
+            is_critical = state == "CRITICAL" and confidence != "low"
 
             reading = ThermalReading(
                 timestamp=float(timestamp),

@@ -3,7 +3,7 @@ import sys
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 if getattr(sys, 'frozen', False):
     BACKEND_DIR = Path(sys._MEIPASS)
@@ -29,11 +29,13 @@ from api.security_monitor_routes import router as monitor_router
 from security.security_monitor import start_security_monitor
 from api.sentinel_routes import router as sentinel_router, start_broadcast_task
 from api.autonomy_routes import router as autonomy_router
-from intelligence.config import DRY_RUN
+from intelligence.config import DRY_RUN, SNAPSHOT_INTERVAL_SECONDS
 from intelligence.monitor_loop import MonitorLoop
+from utils.frontend import UI_MISSING_PAGE, find_ui
+from utils.local_guard import DEV_ORIGINS, LocalOnlyMiddleware
 from utils.logger import get_logger
 
-monitor = MonitorLoop(interval=15)
+monitor = MonitorLoop(interval=SNAPSHOT_INTERVAL_SECONDS)
 logger = get_logger("api")
 app = FastAPI()
 
@@ -79,11 +81,12 @@ def start_security_loop():
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*", "http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_credentials=True,
+    allow_origins=list(DEV_ORIGINS),
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Added last so it runs first, before CORS and any route.
+app.add_middleware(LocalOnlyMiddleware)
 
 app.include_router(analyze_router)
 app.include_router(fix_router)
@@ -111,23 +114,25 @@ app.include_router(report_router)
 
 from fastapi.staticfiles import StaticFiles
 
-frontend_dist = (BACKEND_DIR / "frontend_dist").resolve()
-if not (frontend_dist / "index.html").exists() and not getattr(sys, "frozen", False):
-    alt_dist = (BACKEND_DIR.parent / "frontend_new" / "dist").resolve()
-    if (alt_dist / "index.html").exists():
-        frontend_dist = alt_dist
+ui_folders = [(BACKEND_DIR / "frontend_dist").resolve()]
+if not getattr(sys, "frozen", False):
+    ui_folders.append((BACKEND_DIR.parent / "frontend_new" / "dist").resolve())
+frontend_dist = find_ui(ui_folders)
 
-if (frontend_dist / "index.html").exists():
-    assets_dir = frontend_dist / "assets"
-    if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend_assets")
+if frontend_dist:
+    app.mount("/assets", StaticFiles(directory=str(frontend_dist / "assets")), name="frontend_assets")
+else:
+    logger.warning("The UI has not been built. Run `npm install` and `npm run build` in frontend_new.")
 
-    @app.get("/{full_path:path}", include_in_schema=False)
-    def serve_spa(full_path: str):
-        if full_path.startswith("api/"):
-            return JSONResponse(status_code=404, content={"detail": "Not Found"})
-        if full_path:
-            candidate = (frontend_dist / full_path).resolve()
-            if str(candidate).startswith(str(frontend_dist)) and candidate.is_file():
-                return FileResponse(str(candidate))
-        return FileResponse(str(frontend_dist / "index.html"))
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa(full_path: str):
+    if full_path.startswith("api/"):
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
+    if frontend_dist is None:
+        return HTMLResponse(UI_MISSING_PAGE, status_code=503)
+    if full_path:
+        candidate = (frontend_dist / full_path).resolve()
+        if candidate.is_relative_to(frontend_dist) and candidate.is_file():
+            return FileResponse(str(candidate))
+    return FileResponse(str(frontend_dist / "index.html"))

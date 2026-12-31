@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from intelligence.fixer import FixEngine
 from services.rollback import rollback_manager
@@ -12,7 +12,16 @@ class RevertRequest(BaseModel):
 
 @router.post("/action/revert")
 def revert_action(request: RevertRequest):
-    return engine.revert_action(request.action_id)
+    response = engine.revert_action(request.action_id)
+    if "error" in response:
+        raise HTTPException(status_code=400, detail=response["error"])
+    outcome = response["result"]
+    message = outcome.get("message") or outcome.get("summary") or "Action reverted"
+    if outcome.get("status") in {"failed", "blocked"}:
+        raise HTTPException(status_code=500, detail=message)
+    if outcome.get("status") == "partial":
+        message += " Some items could not be restored."
+    return {**response, "message": message}
 
 
 @router.get("/action/history")
